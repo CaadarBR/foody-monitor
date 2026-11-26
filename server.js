@@ -754,6 +754,9 @@ function loadState() {
 
 // Guarda quando cada entregador apareceu pela primeira vez hoje
 const courierOnlineSince = new Map(); // nome → timestamp
+// Quando cada entregador saiu do mapa (pra registrar "reconectou" no histórico). Só em memória:
+// após restart fica vazio, então ninguém gera "reconectou" falso ao reaparecer.
+const courierLastDrop = new Map(); // nome → timestamp
 
 loadState();
 
@@ -772,10 +775,12 @@ function loadOnlineTimes() {
 
 loadOnlineTimes();
 
+let lastAlertId = 0; // id único mesmo com vários alertas no mesmo ms (ex.: 2 conectando juntos)
 function addAlert(type, msg, courierName = null, extra = {}, opts = {}) {
-  const alert = { id: Date.now(), type, msg, time: new Date().toISOString(), courierName, ...extra };
+  lastAlertId = Math.max(Date.now(), lastAlertId + 1);
+  const alert = { id: lastAlertId, type, msg, time: new Date().toISOString(), courierName, ...extra };
   activeAlerts.unshift(alert);
-  if (activeAlerts.length > 30) activeAlerts.pop();
+  if (activeAlerts.length > 80) activeAlerts.pop(); // 80: conexões/reconexões também entram no histórico
   appendLog({ type: 'alert', alertType: type, msg, courierName,
     ...(extra.lat != null && extra.lng != null ? { lat: extra.lat, lng: extra.lng } : {}),
     ...(extra.stageSince != null ? { stageSince: extra.stageSince } : {}),
@@ -1104,7 +1109,15 @@ function processTracking(trackingList, ordersByCourierList) {
       if (!courierOnlineSince.has(name)) {
         courierOnlineSince.set(name, now);
         appendLog({ type: 'courier_online', courierName: name, status });
+        // Histórico da tela: 1ª conexão do dia (sem push/som — só registro)
+        addAlert('online', `${name} conectou (1ª vez hoje)`, name, {}, { push: false });
+      } else if (courierLastDrop.has(name)) {
+        // Voltou depois de sair do mapa (só conta saída confirmada — flicker de 1 poll não entra)
+        const foraMin = Math.max(1, Math.round((now - courierLastDrop.get(name)) / 60000));
+        appendLog({ type: 'courier_reconnect', courierName: name, status, foraMin });
+        addAlert('reconnect', `${name} reconectou (ficou fora ${foraMin}min)`, name, {}, { push: false });
       }
+      courierLastDrop.delete(name);
       courierMap.set(id, {
         id, name,
         vehicleType: tc.vehicleType,
@@ -1282,6 +1295,7 @@ function processTracking(trackingList, ordersByCourierList) {
     // pedido "preso"/fantasma (held>0) era avisado "App Desconectado" de madrugada (caso 00:22).
     const fimDeExpediente = isShiftEnding() || isLateNightBRT();
     if (!goingHome && !fimDeExpediente) maybeAutoMessage('missing', cs.name);
+    courierLastDrop.set(cs.name, cs.lastSeen || Date.now());
     courierMap.delete(id);
   }
 }
@@ -1616,6 +1630,7 @@ async function doPoll() {
       // Zera geral na virada do turno — sem carregar timer de ninguém pro dia seguinte.
       courierMap.clear();
       courierOnlineSince.clear();
+      courierLastDrop.clear();
       activeAlerts  = [];
       hasLoggedStart = false;
       shiftIdle      = false;

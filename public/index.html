@@ -1136,7 +1136,7 @@ function applyState(state) {
   for (const alert of state.alerts) {
     if (!knownAlertIds.has(alert.id)) {
       knownAlertIds.add(alert.id);
-      if (!firstLoad) {
+      if (!firstLoad && alert.type !== 'online' && alert.type !== 'reconnect') {
         pushNotification(
           alert.type === 'missing' ? '🚨 Sumiu do mapa!'
             : alert.type === 'single' ? '✅ Saiu com 1 entrega'
@@ -1445,9 +1445,9 @@ function renderLog() {
         ? ` <a class="coord-link" href="https://www.google.com/maps?q=${e.lat},${e.lng}" target="_blank" rel="noopener" title="Abrir no Google Maps">${e.lat}, ${e.lng}</a>`
         : '';
       const nul = e.gpsNull ? ` <span class="gps-null">null</span>` : '';
-      const ico = e.alertType === 'missing' ? '🚨' : e.alertType === 'dropped' ? '🚨' : e.alertType === 'reassigned' ? '🔁' : e.alertType === 'assigned' ? '✋' : e.alertType === 'stationary' ? '⏸️' : e.alertType === 'idlefree' ? '🅿️' : e.alertType === 'willlate' ? '⏰' : e.alertType === 'zone' ? '📍' : e.alertType === 'cookie' ? '🍪' : e.alertType === 'single' ? '✅' : e.alertType === 'block' ? '⛔' : e.alertType === 'unblock' ? '✅' : (e.alertType === 'accept' || e.alertType === 'depart') ? '⏳' : '⚠️';
+      const ico = e.alertType === 'online' ? '🟢' : e.alertType === 'reconnect' ? '🔄' : e.alertType === 'missing' ? '🚨' : e.alertType === 'dropped' ? '🚨' : e.alertType === 'reassigned' ? '🔁' : e.alertType === 'assigned' ? '✋' : e.alertType === 'stationary' ? '⏸️' : e.alertType === 'idlefree' ? '🅿️' : e.alertType === 'willlate' ? '⏰' : e.alertType === 'zone' ? '📍' : e.alertType === 'cookie' ? '🍪' : e.alertType === 'single' ? '✅' : e.alertType === 'block' ? '⛔' : e.alertType === 'unblock' ? '✅' : (e.alertType === 'accept' || e.alertType === 'depart') ? '⏳' : '⚠️';
       return `
-      <div class="log-entry ${e.alertType === 'single' || e.alertType === 'unblock' ? 'log-success' : 'log-danger'}">
+      <div class="log-entry ${e.alertType === 'single' || e.alertType === 'unblock' || e.alertType === 'online' || e.alertType === 'reconnect' ? 'log-success' : 'log-danger'}">
         <span class="log-time">${time}</span><span>${ico}</span>
         <span>${e.msg}${loc}${nul}</span>
       </div>`;
@@ -1993,8 +1993,8 @@ function updateAlertTimers() {
 }
 
 function alertCardHtml(a) {
-  const cls  = a.type === 'missing' || a.type === 'dropped' || a.type === 'cookie' || a.type === 'block' || a.type === 'willlate' ? 'danger' : a.type === 'single' || a.type === 'shiftEnd' || a.type === 'unblock' || a.type === 'autoshifton' ? 'good' : 'warn';
-  const icon = a.type === 'missing' ? '🚨' : a.type === 'dropped' ? '🚨' : a.type === 'reassigned' ? '🔁' : a.type === 'stationary' ? '⏸️' : a.type === 'idlefree' ? '🅿️' : a.type === 'willlate' ? '⏰' : a.type === 'zone' ? '📍' : a.type === 'cookie' ? '🍪' : a.type === 'single' ? '✅' : a.type === 'shiftEnd' ? '🌙' : a.type === 'block' ? '⛔' : a.type === 'unblock' ? '✅' : a.type === 'autoshift' ? '🌙' : a.type === 'autoshifton' ? '☀️' : (a.type === 'accept' || a.type === 'depart') ? '⏳' : '⚠️';
+  const cls  = a.type === 'missing' || a.type === 'dropped' || a.type === 'cookie' || a.type === 'block' || a.type === 'willlate' ? 'danger' : a.type === 'single' || a.type === 'shiftEnd' || a.type === 'unblock' || a.type === 'autoshifton' || a.type === 'online' || a.type === 'reconnect' ? 'good' : 'warn';
+  const icon = a.type === 'online' ? '🟢' : a.type === 'reconnect' ? '🔄' : a.type === 'missing' ? '🚨' : a.type === 'dropped' ? '🚨' : a.type === 'reassigned' ? '🔁' : a.type === 'stationary' ? '⏸️' : a.type === 'idlefree' ? '🅿️' : a.type === 'willlate' ? '⏰' : a.type === 'zone' ? '📍' : a.type === 'cookie' ? '🍪' : a.type === 'single' ? '✅' : a.type === 'shiftEnd' ? '🌙' : a.type === 'block' ? '⛔' : a.type === 'unblock' ? '✅' : a.type === 'autoshift' ? '🌙' : a.type === 'autoshifton' ? '☀️' : (a.type === 'accept' || a.type === 'depart') ? '⏳' : '⚠️';
   const nudgeDefault = NUDGE_DEFAULTS[a.type];
   return `
     <div class="alert-card ${cls}">
@@ -2026,8 +2026,9 @@ function renderAlerts() {
     [...couriers.values()].filter(c => badStatuses.has(c.status)).map(c => c.name)
   );
 
-  const active  = alerts.filter(a => a.courierName && activeCourierNames.has(a.courierName));
-  const history = alerts.filter(a => !a.courierName || !activeCourierNames.has(a.courierName));
+  const soHistorico = new Set(['online', 'reconnect']); // registro de conexão: nunca vira alerta ativo
+  const active  = alerts.filter(a => !soHistorico.has(a.type) && a.courierName && activeCourierNames.has(a.courierName));
+  const history = alerts.filter(a => soHistorico.has(a.type) || !a.courierName || !activeCourierNames.has(a.courierName));
 
   section.style.display = active.length > 0 ? 'block' : 'none';
   list.innerHTML = active.map(alertCardHtml).join('');
