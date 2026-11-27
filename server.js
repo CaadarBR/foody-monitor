@@ -774,6 +774,14 @@ function loadOnlineTimes() {
 }
 
 loadOnlineTimes();
+// Turno sem ninguém conectado ainda → qualquer "Expediente encerrado" restaurado é falso (bug da
+// virada das 05:00). Limpa pra o aviso real do fim do turno sair normalmente.
+if (courierOnlineSince.size === 0 && (shiftEndAlertedDate || activeAlerts.some(a => a.type === 'shiftEnd'))) {
+  shiftEndAlertedDate = null;
+  shiftEndMsgSentDate = null;
+  activeAlerts = activeAlerts.filter(a => a.type !== 'shiftEnd');
+  console.log('[INFO] Expediente encerrado falso (turno sem ninguém) descartado.');
+}
 
 let lastAlertId = 0; // id único mesmo com vários alertas no mesmo ms (ex.: 2 conectando juntos)
 function addAlert(type, msg, courierName = null, extra = {}, opts = {}) {
@@ -1699,7 +1707,11 @@ async function doPoll() {
     // ainda sai na próxima volta (antes elas dividiam a mesma flag e a msg era perdida pro turno).
     // Só declara "expediente encerrado" se a FONTE (CardápioWeb) também estiver sem pedido pendente.
     const msgPending = (config.shiftEndMessage || {}).enabled && shiftEndMsgSentDate !== currentOpDate;
-    if (idleNow && (shiftEndAlertedDate !== currentOpDate || msgPending) && !(await temPedidoPendenteCW())) {
+    // Só encerra um turno que TEVE expediente (alguém conectou nele). Sem isso, na virada das 05:00
+    // o turno NOVO (loja fechada, ninguém online) era dado como "encerrado" na hora — e o aviso
+    // de verdade (madrugada seguinte) não saía mais, porque a flag do dia já estava marcada.
+    const turnoTeveExpediente = courierOnlineSince.size > 0;
+    if (idleNow && turnoTeveExpediente && (shiftEndAlertedDate !== currentOpDate || msgPending) && !(await temPedidoPendenteCW())) {
       if (shiftEndAlertedDate !== currentOpDate) {
         shiftEndAlertedDate = currentOpDate;
         // Push pro John só se ele deixou ligado (notifyOwner). O alerta na tela fica sempre.
