@@ -1085,6 +1085,7 @@ function showRestricted() {
   document.getElementById('holdingSection').style.display       = 'none';
   document.getElementById('readyBadge').style.display            = 'none';
   document.getElementById('maxOrdersChip').style.display         = 'none';
+  document.getElementById('couriersGrid')._lastHtml = null; // invalida o cache do morphHTML
   document.getElementById('couriersGrid').innerHTML = `
     <div class="empty-state">
       <div class="icon">🔒</div>
@@ -1959,6 +1960,30 @@ async function dismissAlert(id) {
   renderAlerts();
 }
 
+// Atualiza o conteúdo SEM recriar os elementos (anti-pisca): compara o HTML novo com o DOM atual
+// e só muda texto/atributo que mudou. Antes era innerHTML direto a cada poll/segundo → todos os
+// cards eram recriados e a animação de entrada (slideIn) rodava de novo = tela piscando.
+function morphHTML(el, html) {
+  if (el._lastHtml === html) return;          // nada mudou → não toca no DOM
+  el._lastHtml = html;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  morphChildren(el, tpl.content);
+}
+function morphChildren(from, to) {
+  const b = [...to.childNodes];
+  for (let i = 0; i < b.length; i++) {
+    const t = b[i], f = from.childNodes[i];
+    if (!f) { from.appendChild(t.cloneNode(true)); continue; }
+    if (f.nodeType !== t.nodeType || f.nodeName !== t.nodeName) { from.replaceChild(t.cloneNode(true), f); continue; }
+    if (f.nodeType !== 1) { if (f.nodeValue !== t.nodeValue) f.nodeValue = t.nodeValue; continue; }
+    for (const at of [...f.attributes]) if (!t.hasAttribute(at.name)) f.removeAttribute(at.name);
+    for (const at of [...t.attributes]) if (f.getAttribute(at.name) !== at.value) f.setAttribute(at.name, at.value);
+    morphChildren(f, t);
+  }
+  while (from.childNodes.length > b.length) from.removeChild(from.lastChild);
+}
+
 // Texto padrão da mensagem pro entregador, por tipo de alerta
 const NUDGE_DEFAULTS = {
   slow:     'Pedido pronto aguardando para entrega',
@@ -2034,14 +2059,14 @@ function renderAlerts() {
   const history = alerts.filter(a => soHistorico.has(a.type) || !a.courierName || !activeCourierNames.has(a.courierName));
 
   section.style.display = active.length > 0 ? 'block' : 'none';
-  list.innerHTML = active.map(alertCardHtml).join('');
+  morphHTML(list, active.map(alertCardHtml).join(''));
 
   if (history.length > 0) {
     histSection.style.display = 'block';
     histLabel.textContent = histList.style.display === 'none'
       ? `Ver histórico (${history.length})`
       : `Ocultar histórico`;
-    histList.innerHTML = history.map(alertCardHtml).join('');
+    morphHTML(histList, history.map(alertCardHtml).join(''));
   } else {
     histSection.style.display = 'none';
   }
@@ -2080,13 +2105,13 @@ function renderHolding() {
   const grid    = document.getElementById('holdingGrid');
   if (!holding || holding.length === 0) {
     section.style.display = 'none';
-    grid.innerHTML = '';
+    morphHTML(grid, '');
     return;
   }
   section.style.display = 'block';
   const now    = Date.now();
   const sorted = [...holding].sort((a, b) => a.since - b.since); // quem segura há mais tempo no topo
-  grid.innerHTML = sorted.map(h => {
+  morphHTML(grid, sorted.map(h => {
     const ms    = now - h.since;
     const num   = h.num != null ? ` o #${h.num}` : '';
     const stage = h.stage === 'dispatched' ? `recebeu${num} e não aceitou` : `aceitou${num} e não saiu`;
@@ -2100,7 +2125,7 @@ function renderHolding() {
         </div>
         <span class="hc-timer">${fmtDuration(ms)}</span>
       </div>`;
-  }).join('');
+  }).join(''));
 }
 
 function updateHoldingTimers() {
@@ -2149,15 +2174,15 @@ function renderCouriers() {
   });
 
   if (sorted.length === 0) {
-    grid.innerHTML = `
+    morphHTML(grid, `
       <div class="empty-state">
         <div class="icon">😴</div>
         <p>Nenhum entregador online no momento</p>
-      </div>`;
+      </div>`);
     return;
   }
 
-  grid.innerHTML = sorted.map(c => {
+  morphHTML(grid, sorted.map(c => {
     const cfgMap = {
       delivering: { label: 'Em Entrega',    badge: 'badge-delivering', timerClass: 'blue',   timerLabel: `${c.activeOrderCount} pedido${c.activeOrderCount !== 1 ? 's' : ''} ativo${c.activeOrderCount !== 1 ? 's' : ''}` },
       available:  { label: 'Disponível',    badge: 'badge-available',  timerClass: 'green',  timerLabel: readyOrdersCount > 0 ? 'voltando' : 'descansando' },
@@ -2214,7 +2239,7 @@ function renderCouriers() {
           <span>visto ${fmtRelative(c.lastSeen)}</span>
         </div>
       </div>`;
-  }).join('');
+  }).join(''));
 }
 
 // ─── UI helpers ───────────────────────────────────────────────────────────────
