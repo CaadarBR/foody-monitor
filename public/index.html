@@ -105,6 +105,7 @@
     .gps-null { color: #eab308; font-size: 10px; font-weight: 700; opacity: 0.8; margin-left: 4px; }
     .parked-line { margin-top: 6px; font-size: 12px; font-weight: 700; color: #f97316; font-variant-numeric: tabular-nums; text-align: center; }
     .parked-line.waiting { color: #94a3b8; font-weight: 600; } /* parado NA LOJA = aguardando, tom neutro (sem drama) */
+    .parked-line.slow { color: #eab308; } /* na loja com pedido JÁ ACEITO e não saiu = demorando (amarelo) */
     .banner-red  { background: rgba(239,68,68,0.12);  border: 1px solid rgba(239,68,68,0.4); }
 
     .btn-sm {
@@ -2201,7 +2202,9 @@ function renderCouriers() {
           <div class="timer-label">${cfg.timerLabel}</div>
         </div>
         ${showParked ? (c.parkedAtStore
-          ? `<div class="parked-line waiting">⏳ aguardando há ${fmtDuration(parkedMs)}</div>`
+          ? (held.some(h => h.status === 'accepted')
+              ? `<div class="parked-line slow">⏳ demorando há ${fmtDuration(parkedMs)}</div>`
+              : `<div class="parked-line waiting">⏳ aguardando há ${fmtDuration(parkedMs)}</div>`)
           : `<div class="parked-line">📍 parado há ${fmtDuration(parkedMs)}</div>`) : ''}
         ${heldHtml}
         <div class="card-footer">
