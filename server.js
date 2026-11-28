@@ -42,6 +42,16 @@ const DEFAULT_AUTO_MESSAGES = {
   stationary: { label: 'Parado no mesmo local', icon: '⏸️', text: 'Está tudo certo? Notamos uma parada mais longa.' },
   idlefree:   { label: 'Livre e parado',        icon: '🅿️', text: 'Você está livre e parado há um tempo — se puder, retorne à loja para a próxima entrega. 🛵' },
   missing:    { label: 'Sumiu / desconectou',   icon: '🚨', text: 'App Desconectado' },
+  // ── Novos (27/11/2026): um aviso pra CADA status do monitor. Todos nascem DESLIGADOS
+  // (auto/whatsapp só ligam quando o ADM marca). Texto neutro/factual. {PEDIDO} = nº do pedido.
+  single:     { label: 'Saiu com 1 pedido',          icon: '✅', text: 'Saída registrada com 1 pedido {PEDIDO}.' },
+  reassigned: { label: 'Pedido reatribuído',         icon: '🔁', text: 'Pedido {PEDIDO} atribuído a você.' },
+  assigned:   { label: 'Pedido posto na mão',        icon: '✋', text: 'Pedido {PEDIDO} atribuído a você.' },
+  online:     { label: 'Conectou (1ª vez no dia)',   icon: '🟢', text: 'Conexão registrada. Bom expediente!' },
+  reconnect:  { label: 'Reconectou',                 icon: '🔄', text: 'Reconexão registrada.' },
+  zone:       { label: 'Entrou/saiu de zona',        icon: '🗺️', text: 'Movimentação registrada: {ZONA}.' },
+  block:      { label: 'Desconectado (block)',       icon: '⛔', text: 'Conexão suspensa por {MIN} min — pedido recebido sem aceite.' },
+  unblock:    { label: 'Reconectado (fim do block)', icon: '🔓', text: 'Conexão liberada.' },
 };
 
 // Botões rápidos do modal "alertar entregador" (atalhos manuais). O ADM pode editar/adicionar/remover.
@@ -163,10 +173,23 @@ function autoMsg(type) {
 // Dispara a mensagem automática pro entregador. Dois canais INDEPENDENTES, cada um com seu flag:
 //   - auto     → chat do Foody (sendNudgeMessage)
 //   - whatsapp → WhatsApp do entregador (via app Entregas; só se o MASTER também estiver ligado)
-function maybeAutoMessage(type, courierName) {
+// vars (opcional): { pedido, zona, min } → troca {PEDIDO} {ZONA} {MIN} no texto.
+function fillMsgVars(text, vars = {}) {
+  const ped = (vars.pedido != null && vars.pedido !== '')
+    ? String(vars.pedido).split(',').map(x => '#' + String(x).trim().replace(/^#/, '')).join(', ')
+    : '';
+  return String(text)
+    .replace(/\{PEDIDO\}/gi, ped)
+    .replace(/\{ZONA\}/gi, vars.zona || '')
+    .replace(/\{MIN\}/gi, vars.min != null ? String(vars.min) : '')
+    .replace(/\s{2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').trim();
+}
+
+function maybeAutoMessage(type, courierName, vars = {}) {
   if (!courierName) return;
-  const m = mergedAutoMessages()[type];
-  if (!m || !m.text) return;
+  const m0 = mergedAutoMessages()[type];
+  if (!m0 || !m0.text) return;
+  const m = { ...m0, text: fillMsgVars(m0.text, vars) };
   if (m.auto) {
     sendNudgeMessage(courierName, m.text)
       .then(r => {
@@ -952,7 +975,7 @@ function trackOrderStages(ordersByCourierList) {
           if (!courierDepartedStore(courier)) {
             const al = addAlert('accept', `${courier} recebeu o #${prev.num} e ainda não aceitou`, courier, { stageSince: prev.since });
             prev.alerted = true; prev.alertId = al.id;
-            maybeAutoMessage('accept', courier);
+            maybeAutoMessage('accept', courier, { pedido: prev.num });
           }
         } else if (o.status === 'accepted') {
           // Só é "não saiu" se ele AINDA está na loja. Se o GPS mostra que ele já
@@ -960,7 +983,7 @@ function trackOrderStages(ordersByCourierList) {
           if (!courierDepartedStore(courier)) {
             const al = addAlert('depart', `${courier} aceitou o #${prev.num} mas ainda não saiu`, courier, { stageSince: prev.since });
             prev.alerted = true; prev.alertId = al.id;
-            maybeAutoMessage('depart', courier);
+            maybeAutoMessage('depart', courier, { pedido: prev.num });
           }
         }
       }
@@ -1027,6 +1050,7 @@ function trackReassignments(ordersByCourierList, now) {
       if (prev && prev.courier && prev.courier !== courier) {
         // texto factual e neutro — a tela fica à vista de todos
         addAlert('reassigned', `#${orderNumberOf(o)} reatribuído: ${prev.courier} → ${courier}`, courier);
+        maybeAutoMessage('reassigned', courier, { pedido: orderNumberOf(o) });
       }
       orderHolder.set(uid, { courier, num: orderNumberOf(o), ts: now });
     }
@@ -1062,6 +1086,7 @@ function trackAssignments(ordersByCourierList, now) {
         }
         if (manualVal != null && dm === manualVal) {
           addAlert('assigned', `✋ Pedido #${orderNumberOf(o)} posto na mão → ${courier}`, courier, { num: orderNumberOf(o), despatchMode: dm });
+          maybeAutoMessage('assigned', courier, { pedido: orderNumberOf(o) });
         }
       }
       assignmentSeen.set(uid, courier);
@@ -1119,11 +1144,13 @@ function processTracking(trackingList, ordersByCourierList) {
         appendLog({ type: 'courier_online', courierName: name, status });
         // Histórico da tela: 1ª conexão do dia (sem push/som — só registro)
         addAlert('online', `${name} conectou (1ª vez hoje)`, name, {}, { push: false });
+        maybeAutoMessage('online', name);
       } else if (courierLastDrop.has(name)) {
         // Voltou depois de sair do mapa (só conta saída confirmada — flicker de 1 poll não entra)
         const foraMin = Math.max(1, Math.round((now - courierLastDrop.get(name)) / 60000));
         appendLog({ type: 'courier_reconnect', courierName: name, status, foraMin });
         addAlert('reconnect', `${name} reconectou (ficou fora ${foraMin}min)`, name, {}, { push: false });
+        maybeAutoMessage('reconnect', name, { min: foraMin });
       }
       courierLastDrop.delete(name);
       courierMap.set(id, {
@@ -1181,7 +1208,7 @@ function processTracking(trackingList, ordersByCourierList) {
             : `${cs.name} parado no mesmo local há 10min`;
           const al = addAlert(tipo, texto, cs.name, { lat: clat, lng: clng, stageSince: cs.stSince });
           cs.stAlerted = true; cs.stAlertId = al.id;
-          maybeAutoMessage(tipo, cs.name);
+          maybeAutoMessage(tipo, cs.name, { pedido: (cs.heldOrders || []).map(h => h.num).filter(n => n != null).join(',') });
         }
       }
 
@@ -1191,8 +1218,13 @@ function processTracking(trackingList, ordersByCourierList) {
         const wasIn = new Set(cs.zonesIn || []);
         for (const z of config.zones) {
           const key = z.id || z.name;
-          if (nowIn.has(key) && !wasIn.has(key))       addAlert('zone', `${cs.name} entrou em ${z.name}`, cs.name, { lat: clat, lng: clng });
-          else if (!nowIn.has(key) && wasIn.has(key))  addAlert('zone', `${cs.name} saiu de ${z.name}`,   cs.name, { lat: clat, lng: clng });
+          if (nowIn.has(key) && !wasIn.has(key)) {
+            addAlert('zone', `${cs.name} entrou em ${z.name}`, cs.name, { lat: clat, lng: clng });
+            maybeAutoMessage('zone', cs.name, { zona: `entrada em ${z.name}` });
+          } else if (!nowIn.has(key) && wasIn.has(key)) {
+            addAlert('zone', `${cs.name} saiu de ${z.name}`,   cs.name, { lat: clat, lng: clng });
+            maybeAutoMessage('zone', cs.name, { zona: `saída de ${z.name}` });
+          }
         }
         cs.zonesIn = [...nowIn];
       }
@@ -1210,6 +1242,7 @@ function processTracking(trackingList, ordersByCourierList) {
         cs.alerted    = false;
         if (activeOrders.length === 1) {
           addAlert('single', `${cs.name} está com apenas 1 pedido para entrega`, cs.name);
+          maybeAutoMessage('single', cs.name, { pedido: orderNumberOf(activeOrders[0]) });
         }
       }
     } else {
@@ -1227,7 +1260,7 @@ function processTracking(trackingList, ordersByCourierList) {
               cs.alerted = true;
               const ord = cs.lastOrderNumber ? `o #${cs.lastOrderNumber} ` : '';
               addAlert('slow', `${cs.name} terminou ${ord}há ${Math.floor(elapsed)}min e tem pedido esperando!`, cs.name);
-              maybeAutoMessage('slow', cs.name);
+              maybeAutoMessage('slow', cs.name, { pedido: cs.lastOrderNumber });
             }
           } else if (elapsed >= config.alertMinutes * 0.65) {
             if (cs.status !== 'alert') cs.status = 'warning';
@@ -1302,7 +1335,7 @@ function processTracking(trackingList, ordersByCourierList) {
     // Antes só suprimia quem saía SEM pedido (goingHome). Quem desconectava no fim do turno com um
     // pedido "preso"/fantasma (held>0) era avisado "App Desconectado" de madrugada (caso 00:22).
     const fimDeExpediente = isShiftEnding() || isLateNightBRT();
-    if (!goingHome && !fimDeExpediente) maybeAutoMessage('missing', cs.name);
+    if (!goingHome && !fimDeExpediente) maybeAutoMessage('missing', cs.name, { pedido: held.map(h => h.num).filter(n => n != null).join(',') });
     courierLastDrop.set(cs.name, cs.lastSeen || Date.now());
     courierMap.delete(id);
   }
@@ -1329,6 +1362,7 @@ async function blockCourier(name, minutes) {
     blockedCouriers.set(c.id, { name: c.courierName, unblockAt: Date.now() + minutes * 60000 });
     appendLog({ type: 'auto_block', courierName: c.courierName, blockMin: minutes });
     addAlert('block', `${c.courierName} desconectado por ${minutes}min — segurou pedido sem aceitar`, c.courierName);
+    maybeAutoMessage('block', c.courierName, { min: minutes });
     console.log(`[BLOCK] ${c.courierName} desconectado por ${minutes}min`);
   } catch (e) {
     console.error('[BLOCK]', e.message);
@@ -1351,6 +1385,7 @@ async function processBlockUnblocks() {
         await foodyPost(`https://app.foodydelivery.com/api/v2/courier/toggle/${id}`, {});
         appendLog({ type: 'auto_unblock', courierName: b.name });
         addAlert('unblock', `${b.name} reconectado — fim do block`, b.name);
+        maybeAutoMessage('unblock', b.name);
         console.log(`[UNBLOCK] ${b.name} reconectado`);
       }
       blockedCouriers.delete(id);
