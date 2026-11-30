@@ -573,6 +573,96 @@ async function temPedidoPendenteCW() {
   }
 }
 
+// ── PEDIDOS NO MAPA (30/11/2026) ───────────────────────────────────────────────
+// O Foody (listbycourier) NÃO traz endereço/coordenada do pedido. O CardápioWeb traz
+// (delivery_address.latitude/longitude) e o nº do pedido no Foody == display_id do CW.
+// Volume CONTIDO (CW já bloqueou o IP uma vez — ver CLAUDE.md global):
+//   - só roda quando alguém está com o MAPA aberto (chamado pela rota /api/map-orders);
+//   - lista do CW no máx 1x a cada 90s, e SÓ se tiver pedido do Foody sem coordenada;
+//   - detalhe de cada pedido buscado 1 vez só (cache por id do CW), no máx 6 por rodada.
+let lastFoodyOrders = null;                 // último listbycourier do poll (sem chamada extra ao Foody)
+const cwGeoById   = new Map();              // cwId -> { num, lat, lng, bairro, endereco, createdMs } | { miss: true }
+const cwNumGaveUp = new Map();              // nº do Foody sem par no CW -> ts (não insiste por 10min)
+let cwGeoListTs = 0, cwGeoBusy = false;
+const CW_GEO_LIST_MS = 90 * 1000;
+const CW_GEO_MAX_DETAILS = 6;
+const CW_GEO_KEEP_MS = 14 * 3600 * 1000;   // display_id reinicia todo dia → só vale o pedido recente
+
+function foodyMapOrders() {
+  const out = [];
+  if (!lastFoodyOrders) return out;
+  for (const co of (lastFoodyOrders.ordersByCourier || [])) {
+    for (const o of (co.orders || [])) out.push({ o, courier: (co.courierName || '').trim() || null });
+  }
+  for (const o of (lastFoodyOrders.pendingOrdersByCompany || [])) out.push({ o, courier: null });
+  return out.filter(x => orderNumberOf(x.o) != null);
+}
+
+// nº do pedido -> geo mais recente no cache (display_id repete entre dias)
+function cwGeoForNum(num) {
+  let best = null;
+  const now = Date.now();
+  for (const g of cwGeoById.values()) {
+    if (g.miss || g.num !== String(num)) continue;
+    if (now - g.createdMs > CW_GEO_KEEP_MS) continue;
+    if (!best || g.createdMs > best.createdMs) best = g;
+  }
+  return best;
+}
+
+async function refreshOrderGeo() {
+  if (cwGeoBusy) return;
+  const now = Date.now();
+  const faltam = foodyMapOrders()
+    .map(x => String(orderNumberOf(x.o)))
+    .filter(n => !cwGeoForNum(n) && !(cwNumGaveUp.has(n) && now - cwNumGaveUp.get(n) < 10 * 60000));
+  if (!faltam.length || now - cwGeoListTs < CW_GEO_LIST_MS) return;
+  cwGeoBusy = true; cwGeoListTs = now;
+  try {
+    const since = new Date(now - 8 * 3600 * 1000).toISOString();
+    const r = await cwFetch(`${CW_BASE}/api/partner/v1/orders?updated_since=${encodeURIComponent(since)}`, {
+      headers: { 'X-API-KEY': CW_API_KEY, 'X-PARTNER-KEY': CW_PARTNER_KEY, 'accept': 'application/json' },
+    });
+    if (!r.ok) throw new Error('CW lista ' + r.status);
+    const data = await r.json();
+    const lista = (Array.isArray(data) ? data : (data.orders || data.data || []))
+      .filter(o => String(o.order_type || '').toLowerCase() === 'delivery' && !cwGeoById.has(o.id)
+        && !CW_DONE.has(String(o.status || '').toLowerCase())) // finalizado/cancelado não vai pro mapa
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))); // mais novos primeiro
+    for (const o of lista.slice(0, CW_GEO_MAX_DETAILS)) {
+      try {
+        const rd = await cwFetch(`${CW_BASE}/api/partner/v1/orders/${o.id}`, {
+          headers: { 'X-API-KEY': CW_API_KEY, 'X-PARTNER-KEY': CW_PARTNER_KEY, 'accept': 'application/json' },
+        });
+        if (!rd.ok) { cwGeoById.set(o.id, { miss: true }); continue; }
+        const d = await rd.json();
+        const a = d.delivery_address || {};
+        const lat = parseFloat(a.latitude), lng = parseFloat(a.longitude);
+        cwGeoById.set(o.id, {
+          num: String(d.display_id),
+          lat: Number.isFinite(lat) ? lat : null,
+          lng: Number.isFinite(lng) ? lng : null,
+          bairro: a.neighborhood || '',
+          endereco: [a.street, a.number].filter(Boolean).join(', '),
+          cliente: String((d.customer || {}).name || '').trim().split(/\s+/)[0].toLowerCase(),
+          createdMs: Date.parse(d.created_at) || now,
+        });
+      } catch (e) { cwGeoById.set(o.id, { miss: true }); }
+    }
+    // Pedido do Foody que continua sem par depois de varrer tudo → para de insistir por 10min
+    if (lista.length <= CW_GEO_MAX_DETAILS) {
+      for (const n of faltam) if (!cwGeoForNum(n)) cwNumGaveUp.set(n, now);
+    }
+    // limpa cache velho
+    for (const [id, g] of cwGeoById) if (!g.miss && now - g.createdMs > 2 * CW_GEO_KEEP_MS) cwGeoById.delete(id);
+    console.log(`[MAPA-PEDIDOS] coords no cache: ${[...cwGeoById.values()].filter(g => !g.miss).length}`);
+  } catch (e) {
+    console.warn('[MAPA-PEDIDOS] CW falhou:', e.message);
+  } finally {
+    cwGeoBusy = false;
+  }
+}
+
 // Erro que indica sessão/cookie inválido de verdade (vs. instabilidade momentânea).
 function isAuthError(e) {
   return !!e && (e.status === 401 || e.status === 403 || (e.nonJson && e.status === 200));
@@ -1686,6 +1776,7 @@ async function doPoll() {
     ]);
 
     if (!Array.isArray(tracking.couriers)) throw new Error('resposta inesperada');
+    lastFoodyOrders = orders; // pro mapa de pedidos (reusa o que já veio, sem chamada extra)
 
     if (!hasLoggedStart) {
       hasLoggedStart = true;
@@ -2102,6 +2193,29 @@ function validMapToken(req) {
 function hasDataAccess(req) {
   return ipAllowed(req) || isAdmin(req) || validMapToken(req);
 }
+
+// Pedidos em andamento pro MAPA (pino no destino + entregador). Coordenada vem do CardápioWeb.
+app.get('/api/map-orders', (req, res) => {
+  if (!hasDataAccess(req)) return res.status(401).json({ orders: [] });
+  refreshOrderGeo().catch(() => {}); // não espera — completa as coords em segundo plano
+  const orders = foodyMapOrders().map(({ o, courier }) => {
+    const num = String(orderNumberOf(o));
+    const g0 = cwGeoForNum(num);
+    const cliente = String(o.customerName || '').trim().split(/\s+/)[0] || '';
+    // Trava: só usa a coordenada se o 1º nome do cliente bate entre Foody e CardápioWeb
+    // (garante que o nº do pedido casou com o pedido certo). Sem nome dos dois lados → aceita.
+    const bate = !g0 || !g0.cliente || !cliente || g0.cliente === cliente.toLowerCase();
+    const g = bate ? g0 : null;
+    return {
+      num, uid: o.uid || o.id, status: o.status || null, courier, cliente,
+      nomeNaoBate: !bate || undefined,
+      due: orderDueMs(o),
+      lat: g ? g.lat : null, lng: g ? g.lng : null,
+      bairro: g ? g.bairro : '', endereco: g ? g.endereco : '',
+    };
+  });
+  res.json({ orders });
+});
 
 // Página do MAPA privado (só pra quem tem o link com o token certo). Serve o HTML dedicado.
 app.get('/m/:token', (req, res) => {

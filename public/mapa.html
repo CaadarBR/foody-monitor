@@ -59,6 +59,21 @@
   .cpin .lbl { position: absolute; left: 20px; top: -3px; white-space: nowrap; font-size: 11px; font-weight: 800;
     color: #fff; background: rgba(13,21,38,.9); padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line); }
   .store-pin { font-size: 22px; filter: drop-shadow(0 2px 4px rgba(0,0,0,.6)); }
+
+  /* Pedidos (destino da entrega) */
+  .opin { position: relative; }
+  .opin .tag { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); white-space: nowrap;
+    font-size: 11px; font-weight: 800; color: #0b1220; padding: 2px 6px; border-radius: 6px 6px 6px 0;
+    border: 2px solid #0b1220; box-shadow: 0 2px 6px rgba(0,0,0,.5); }
+  .opin .tag.late { outline: 2px solid var(--red); outline-offset: 1px; }
+  .ocard { background: var(--panel2); border: 1px solid var(--line); border-left-width: 4px; border-radius: 10px;
+    padding: 8px 11px; margin-bottom: 7px; cursor: pointer; font-size: 12px; }
+  .ocard:hover { border-color: #2d4066; }
+  .ocard .r1 { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; }
+  .ocard .r2 { color: var(--mut); font-size: 11px; margin-top: 2px; }
+  .ocard .due { font-weight: 800; font-size: 11px; }
+  .ocard .due.late { color: var(--red); } .ocard .due.soon { color: var(--yellow); } .ocard .due.ok { color: var(--green); }
+  .ocard.nogeo { opacity: .7; cursor: default; }
   .leaflet-container { background: #0a1322; }
   .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #16233d; color: var(--txt); }
   .leaflet-popup-content { font-size: 12.5px; }
@@ -80,6 +95,8 @@
     <div class="side">
       <h2>Entregadores</h2>
       <div id="list"><div class="empty">carregando…</div></div>
+      <h2 style="margin-top:16px">Pedidos <span id="ordCount"></span></h2>
+      <div id="olist"><div class="empty">carregando…</div></div>
     </div>
     <div id="map"></div>
   </div>
@@ -215,6 +232,86 @@
     connect();
     // Re-render leve a cada 1s só pra os cronômetros "parado/aguardando há X" andarem entre os polls.
     setInterval(() => { if (lastCouriers.length) renderList(lastCouriers); }, 1000);
+
+    // ── PEDIDOS: pino no destino (coord do CardápioWeb) + linha do entregador até a entrega ──
+    const ORD_STAGE = {
+      pending:    { cor: '#f97316', txt: 'Aguardando entregador' },
+      dispatched: { cor: '#eab308', txt: 'Recebido, não aceito' },
+      accepted:   { cor: '#facc15', txt: 'Aceito, não saiu' },
+      onGoing:    { cor: '#60a5fa', txt: 'A caminho' },
+    };
+    function ordStage(o) {
+      if (!o.courier) return ORD_STAGE.pending;
+      return ORD_STAGE[o.status] || { cor: '#94a3b8', txt: o.status || '—' };
+    }
+    function dueInfo(o) {
+      if (!o.due) return null;
+      const min = Math.round((o.due - Date.now()) / 60000);
+      if (min < 0) return { cls: 'late', txt: `atrasado ${-min}min` };
+      return { cls: min <= 10 ? 'soon' : 'ok', txt: `faltam ${min}min` };
+    }
+    const ordMarkers = {}, ordLines = {};
+    let lastOrders = [];
+    function courierLatLng(name) {
+      const c = lastCouriers.find(x => x.name === name);
+      return c && typeof c.lat === 'number' ? [c.lat, c.lng] : null;
+    }
+    function renderOrders(orders) {
+      lastOrders = orders;
+      const seen = new Set();
+      for (const o of orders) {
+        if (typeof o.lat !== 'number' || typeof o.lng !== 'number') continue;
+        const key = String(o.uid);
+        seen.add(key);
+        const st = ordStage(o), d = dueInfo(o);
+        const html = `<div class="opin"><div class="tag ${d && d.cls === 'late' ? 'late' : ''}" style="background:${st.cor}">#${o.num}</div></div>`;
+        const icon = L.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] });
+        const pop = `<b>Pedido #${o.num}</b>${o.cliente ? ' · ' + o.cliente : ''}<br>${st.txt}${o.courier ? ' — 🛵 ' + o.courier : ''}`
+          + (o.endereco || o.bairro ? `<br>📍 ${[o.endereco, o.bairro].filter(Boolean).join(' · ')}` : '')
+          + (d ? `<br>⏱️ ${d.txt}` : '')
+          + `<br><a href="https://www.google.com/maps?q=${o.lat},${o.lng}" target="_blank" style="color:#7ab0ff">ver no Google Maps</a>`;
+        if (ordMarkers[key]) ordMarkers[key].setLatLng([o.lat, o.lng]).setIcon(icon);
+        else ordMarkers[key] = L.marker([o.lat, o.lng], { icon, zIndexOffset: -100 }).addTo(map);
+        ordMarkers[key].bindPopup(pop);
+        // Linha tracejada: entregador → destino
+        const from = o.courier ? courierLatLng(o.courier) : null;
+        if (from) {
+          const pts = [from, [o.lat, o.lng]];
+          if (ordLines[key]) ordLines[key].setLatLngs(pts).setStyle({ color: st.cor });
+          else ordLines[key] = L.polyline(pts, { color: st.cor, weight: 2, opacity: .7, dashArray: '6 6', interactive: false }).addTo(map);
+        } else if (ordLines[key]) { map.removeLayer(ordLines[key]); delete ordLines[key]; }
+      }
+      for (const k in ordMarkers) if (!seen.has(k)) { map.removeLayer(ordMarkers[k]); delete ordMarkers[k]; }
+      for (const k in ordLines)   if (!seen.has(k)) { map.removeLayer(ordLines[k]);   delete ordLines[k]; }
+      renderOrderList();
+    }
+    function renderOrderList() {
+      const orders = lastOrders;
+      document.getElementById('ordCount').textContent = orders.length ? `(${orders.length})` : '';
+      const el = document.getElementById('olist');
+      if (!orders.length) { el.innerHTML = '<div class="empty">nenhum pedido em andamento</div>'; return; }
+      const sorted = orders.slice().sort((a, b) => (a.due || 9e15) - (b.due || 9e15)); // mais urgente primeiro
+      el.innerHTML = sorted.map(o => {
+        const st = ordStage(o), d = dueInfo(o), geo = typeof o.lat === 'number';
+        return `<div class="ocard ${geo ? '' : 'nogeo'}" style="border-left-color:${st.cor}" data-uid="${o.uid}">
+          <div class="r1"><span>#${o.num}${o.bairro ? ' · ' + o.bairro : ''}</span>${d ? `<span class="due ${d.cls}">${d.txt}</span>` : ''}</div>
+          <div class="r2">${st.txt}${o.courier ? ' — 🛵 ' + o.courier : ''}${geo ? '' : ' · 📍 sem coordenada ainda'}</div>
+        </div>`;
+      }).join('');
+      el.querySelectorAll('.ocard').forEach(c => c.onclick = () => {
+        const m = ordMarkers[c.dataset.uid];
+        if (m) { map.setView(m.getLatLng(), 16); m.openPopup(); }
+      });
+    }
+    async function loadOrders() {
+      try {
+        const r = await fetch('/api/map-orders?k=' + encodeURIComponent(TOKEN));
+        if (r.ok) renderOrders((await r.json()).orders || []);
+      } catch (_) {}
+    }
+    loadOrders();
+    setInterval(loadOrders, 10000);                       // acompanha o poll do servidor (10s)
+    setInterval(() => { if (lastOrders.length) renderOrderList(); }, 30000); // "faltam X min" andando
   </script>
 </body>
 </html>
