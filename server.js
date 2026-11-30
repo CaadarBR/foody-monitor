@@ -595,7 +595,9 @@ function foodyMapOrders() {
     for (const o of (co.orders || [])) out.push({ o, courier: (co.courierName || '').trim() || null });
   }
   for (const o of (lastFoodyOrders.pendingOrdersByCompany || [])) out.push({ o, courier: null });
-  return out.filter(x => orderNumberOf(x.o) != null);
+  // O listbycourier ainda devolve pedido já ENTREGUE/cancelado (até de dias anteriores) → fora do mapa
+  const FIM = new Set(['delivered', 'canceled', 'cancelled', 'finished', 'closed']);
+  return out.filter(x => orderNumberOf(x.o) != null && !FIM.has(String(x.o.status || '').toLowerCase()));
 }
 
 // nº do pedido -> geo mais recente no cache (display_id repete entre dias)

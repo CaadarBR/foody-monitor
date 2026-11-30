@@ -235,13 +235,14 @@
 
     // ── PEDIDOS: pino no destino (coord do CardápioWeb) + linha do entregador até a entrega ──
     const ORD_STAGE = {
-      pending:    { cor: '#f97316', txt: 'Aguardando entregador' },
+      open:       { cor: '#94a3b8', txt: 'Em preparo' },
+      pending:    { cor: '#f97316', txt: 'Pronto, aguardando entregador' },
       dispatched: { cor: '#eab308', txt: 'Recebido, não aceito' },
       accepted:   { cor: '#facc15', txt: 'Aceito, não saiu' },
       onGoing:    { cor: '#60a5fa', txt: 'A caminho' },
     };
     function ordStage(o) {
-      if (!o.courier) return ORD_STAGE.pending;
+      if (!o.courier) return o.status === 'open' ? ORD_STAGE.open : ORD_STAGE.pending;
       return ORD_STAGE[o.status] || { cor: '#94a3b8', txt: o.status || '—' };
     }
     function dueInfo(o) {
