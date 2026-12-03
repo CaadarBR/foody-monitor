@@ -2229,11 +2229,9 @@ function renderCouriers() {
           <div class="timer-label">${cfg.timerLabel}</div>
         </div>
         ${showParked ? (c.parkedAtStore
-          ? (held.some(h => h.status === 'accepted' && !h.cozinha)
+          ? (held.some(h => h.status === 'accepted')
               ? `<div class="parked-line slow">⏳ demorando há ${fmtDuration(parkedMs)}</div>`
-              : held.some(h => h.cozinha)
-                ? `<div class="parked-line waiting">🍕 aguardando cozinha (${held.filter(h => h.cozinha).map(h => '#' + h.num).join(', ')} em preparo)</div>`
-                : `<div class="parked-line waiting">⏳ aguardando há ${fmtDuration(parkedMs)}</div>`)
+              : `<div class="parked-line waiting">⏳ aguardando há ${fmtDuration(parkedMs)}</div>`)
           : `<div class="parked-line">📍 parado há ${fmtDuration(parkedMs)}</div>`) : ''}
         ${heldHtml}
         <div class="card-footer">

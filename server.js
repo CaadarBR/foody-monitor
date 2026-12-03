@@ -577,15 +577,14 @@ async function temPedidoPendenteCW() {
 // O Foody (listbycourier) NÃO traz endereço/coordenada do pedido. O CardápioWeb traz
 // (delivery_address.latitude/longitude) e o nº do pedido no Foody == display_id do CW.
 // Volume CONTIDO (CW já bloqueou o IP uma vez — ver CLAUDE.md global):
-//   - roda com o MAPA aberto (rota /api/map-orders) e no poll, este SÓ quando tem entregador
-//     segurando pedido que a cozinha ainda prepara (ver cozinhaPreparando);
-//   - lista do CW no máx 1x por minuto, e SÓ se faltar coordenada ou status;
+//   - só roda quando alguém está com o MAPA aberto (chamado pela rota /api/map-orders);
+//   - lista do CW no máx 1x a cada 90s, e SÓ se tiver pedido do Foody sem coordenada;
 //   - detalhe de cada pedido buscado 1 vez só (cache por id do CW), no máx 6 por rodada.
 let lastFoodyOrders = null;                 // último listbycourier do poll (sem chamada extra ao Foody)
 const cwGeoById   = new Map();              // cwId -> { num, lat, lng, bairro, endereco, createdMs } | { miss: true }
 const cwNumGaveUp = new Map();              // nº do Foody sem par no CW -> ts (não insiste por 10min)
 let cwGeoListTs = 0, cwGeoBusy = false;
-const CW_GEO_LIST_MS = 60 * 1000;           // no máx 1 lista do CW por minuto
+const CW_GEO_LIST_MS = 90 * 1000;
 const CW_GEO_MAX_DETAILS = 6;
 const CW_GEO_KEEP_MS = 14 * 3600 * 1000;   // display_id reinicia todo dia → só vale o pedido recente
 
@@ -613,41 +612,13 @@ function cwGeoForNum(num) {
   return best;
 }
 
-// Info do CW pro pedido do Foody, com a trava do 1º nome do cliente (garante que casou certo).
-function cwInfoForOrder(o) {
-  const g = cwGeoForNum(orderNumberOf(o));
-  if (!g) return null;
-  const cli = String(o.customerName || '').trim().split(/\s+/)[0].toLowerCase();
-  if (g.cliente && cli && g.cliente !== cli) return null;
-  return g;
-}
-
-// ── COZINHA AINDA PREPARANDO (02/12/2026) ──
-// O Foody às vezes entrega o pedido pro entregador ANTES de ficar pronto (no CardápioWeb ainda
-// "Em preparação"). Aí "aceitou e não saiu" / "vai atrasar" cobravam o entregador por uma demora
-// que é da COZINHA. Status do CW que significam "ainda não está pronto":
-const CW_PREPARANDO = new Set(['waiting_confirmation', 'confirmed', 'scheduled_confirmed',
-  'pending_payment', 'pending_online_payment', 'waiting_waiter_confirmation']);
-// true = CW diz que a cozinha ainda prepara. Sem info (não casou / sem status) → false (comportamento antigo).
-function cozinhaPreparando(o) {
-  const g = cwInfoForOrder(o);
-  return !!(g && g.status && CW_PREPARANDO.has(g.status));
-}
-
-// soSegurando=true (chamada do poll): só se importa com pedido que um entregador está segurando
-// (recebido/aceito). O mapa chama sem isso e completa todos os pedidos.
-async function refreshOrderGeo(soSegurando = false) {
+async function refreshOrderGeo() {
   if (cwGeoBusy) return;
   const now = Date.now();
   const faltam = foodyMapOrders()
-    .filter(x => !soSegurando || x.o.status === 'dispatched' || x.o.status === 'accepted')
     .map(x => String(orderNumberOf(x.o)))
     .filter(n => !cwGeoForNum(n) && !(cwNumGaveUp.has(n) && now - cwNumGaveUp.get(n) < 10 * 60000));
-  // Também precisa atualizar o status quando tem entregador segurando pedido que a cozinha
-  // ainda está preparando (pra saber a hora que ficou PRONTO e só então começar a contar).
-  const precisaStatus = foodyMapOrders().some(x =>
-    (x.o.status === 'dispatched' || x.o.status === 'accepted') && cozinhaPreparando(x.o));
-  if ((!faltam.length && !precisaStatus) || now - cwGeoListTs < CW_GEO_LIST_MS) return;
+  if (!faltam.length || now - cwGeoListTs < CW_GEO_LIST_MS) return;
   cwGeoBusy = true; cwGeoListTs = now;
   try {
     const since = new Date(now - 8 * 3600 * 1000).toISOString();
@@ -656,13 +627,7 @@ async function refreshOrderGeo(soSegurando = false) {
     });
     if (!r.ok) throw new Error('CW lista ' + r.status);
     const data = await r.json();
-    const raw = Array.isArray(data) ? data : (data.orders || data.data || []);
-    // a lista já traz o status de cada pedido → atualiza os que já estão no cache (sem chamada extra)
-    for (const it of raw) {
-      const g = cwGeoById.get(it.id);
-      if (g && !g.miss) g.status = String(it.status || '').toLowerCase();
-    }
-    const lista = raw
+    const lista = (Array.isArray(data) ? data : (data.orders || data.data || []))
       .filter(o => String(o.order_type || '').toLowerCase() === 'delivery' && !cwGeoById.has(o.id)
         && !CW_DONE.has(String(o.status || '').toLowerCase())) // finalizado/cancelado não vai pro mapa
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))); // mais novos primeiro
@@ -682,7 +647,6 @@ async function refreshOrderGeo(soSegurando = false) {
           bairro: a.neighborhood || '',
           endereco: [a.street, a.number].filter(Boolean).join(', '),
           cliente: String((d.customer || {}).name || '').trim().split(/\s+/)[0].toLowerCase(),
-          status: String(d.status || o.status || '').toLowerCase(),
           createdMs: Date.parse(d.created_at) || now,
         });
       } catch (e) { cwGeoById.set(o.id, { miss: true }); }
@@ -1089,25 +1053,6 @@ function trackOrderStages(ordersByCourierList) {
         orderStageSince.set(key, { status: o.status, since: now, alerted: false, alertId: null, courier, num: orderNumberOf(o) });
         continue;
       }
-      // COZINHA AINDA PREPARANDO (CardápioWeb "Em preparação"): o entregador recebeu/aceitou um
-      // pedido que nem está pronto — não tem como sair. Não conta tempo, não alerta, não manda msg.
-      // O relógio fica zerado e só começa a contar quando o pedido fica PRONTO.
-      if ((o.status === 'dispatched' || o.status === 'accepted') && cozinhaPreparando(o)) {
-        if (prev.alertId || prev.willlateAlertId) {
-          // alerta que saiu antes de saber da cozinha → congela, e libera alertar de novo depois de pronto
-          resolveStageAlert(prev, now);
-          prev.alerted = false; prev.alertId = null; prev.willlateAlertId = null;
-          willlateAlertedOrders.delete(key);
-        }
-        if (!prev.cozinha) appendLog({ type: 'cozinha_preparando', id: prev.num, courierName: courier, status: o.status });
-        prev.since = now; prev.cozinha = true;
-        continue;
-      }
-      if (prev.cozinha) {
-        prev.cozinha = false;
-        appendLog({ type: 'cozinha_pronto', id: prev.num, courierName: courier, status: o.status });
-      }
-
       // JÁ SAIU da loja com o pedido (mesmo sem tocar "aceitar"/"sair" no app do Foody)?
       // A etapa de "segurando" acabou de fato — o card já some (buildHolding), mas o alerta
       // no histórico ficava com o cronômetro correndo em VERMELHO pra sempre. Congela aqui.
@@ -1313,7 +1258,7 @@ function processTracking(trackingList, ordersByCourierList) {
         onlineAt,
         alerted: false,
         missCount: 0,
-        heldOrders: activeOrders.map(o => ({ num: orderNumberOf(o), status: o.status, cozinha: cozinhaPreparando(o) || undefined })),
+        heldOrders: activeOrders.map(o => ({ num: orderNumberOf(o), status: o.status })),
         stLat: tc.latitute ?? null, stLng: tc.longitude ?? null, stSince: now, stAlerted: false, stAlertId: null,
         lastGpsAt: (typeof tc.latitute === 'number') ? now : null,
         noGps: typeof tc.latitute !== 'number',
@@ -1378,7 +1323,7 @@ function processTracking(trackingList, ordersByCourierList) {
     }
     cs.missCount = 0; // reapareceu → zera o contador de flicker
     // Guarda o que ele tem na mão AGORA (pra saber, se sumir, se largou pedido)
-    cs.heldOrders = activeOrders.map(o => ({ num: orderNumberOf(o), status: o.status, cozinha: cozinhaPreparando(o) || undefined }));
+    cs.heldOrders = activeOrders.map(o => ({ num: orderNumberOf(o), status: o.status }));
     if (lastOrderNumber != null) cs.lastOrderNumber = lastOrderNumber;
 
     if (activeOrders.length > 0) {
@@ -1834,7 +1779,6 @@ async function doPoll() {
 
     if (!Array.isArray(tracking.couriers)) throw new Error('resposta inesperada');
     lastFoodyOrders = orders; // pro mapa de pedidos (reusa o que já veio, sem chamada extra)
-    refreshOrderGeo(true).catch(() => {}); // status da cozinha (CW) dos pedidos segurados — não espera
 
     if (!hasLoggedStart) {
       hasLoggedStart = true;
@@ -2007,7 +1951,6 @@ function buildHolding() {
       // Já saiu da loja com o pedido (recebido OU aceito)? Então está a caminho,
       // não "segurando" — mesmo que não tenha tocado aceitar/sair no app do Foody.
       if (courierDepartedStore(s.courier)) continue;
-      if (s.cozinha) continue; // cozinha ainda preparando (CW) → ele não está "segurando", está esperando
       out.push({ uid, courier: s.courier, num: s.num, stage: s.status, since: s.since });
     }
   }
@@ -2268,7 +2211,6 @@ app.get('/api/map-orders', (req, res) => {
     return {
       num, uid: o.uid || o.id, status: o.status || null, courier, cliente,
       nomeNaoBate: !bate || undefined,
-      cozinha: cozinhaPreparando(o) || undefined, // CW: ainda em preparação
       due: orderDueMs(o),
       lat: g ? g.lat : null, lng: g ? g.lng : null,
       bairro: g ? g.bairro : '', endereco: g ? g.endereco : '',

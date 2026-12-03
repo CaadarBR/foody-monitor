@@ -242,7 +242,6 @@
       onGoing:    { cor: '#60a5fa', txt: 'A caminho' },
     };
     function ordStage(o) {
-      if (o.cozinha) return ORD_STAGE.open; // CardápioWeb: ainda em preparação (mesmo já com entregador)
       if (!o.courier) return o.status === 'open' ? ORD_STAGE.open : ORD_STAGE.pending;
       return ORD_STAGE[o.status] || { cor: '#94a3b8', txt: o.status || '—' };
     }
