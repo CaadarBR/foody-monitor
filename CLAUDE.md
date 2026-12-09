@@ -15,6 +15,23 @@ Existem DOIS sistemas que falam com o **mesmo Foody** (mesma conta/sessão) e **
 
 **Consequência prática:** se um courier aparece/some como ativo/online, offline, ou "algo desativando de novo", **NÃO assuma que é só este projeto** — pode ser o `\entregas` (`syncFoody`) ou vice-versa. Os dois disputam o toggle do Foody e somam carga na API. Ao debugar Foody, abra os dois e cheque qual está agindo.
 
+# 📲 Cobrança no WhatsApp do entregador (espelho) — estado em 09/12/2026
+
+- **Como manda:** o monitor NÃO fala com o WAHA. Chama `POST https://entregas.varandaspizzaria.com/api/entregadores/notificar`
+  (header `x-cron-secret` = env **`ENTREGAS_TOKEN`**, já configurada no Easypanel = CRON_SECRET do Entregas) com `{nome, texto}`.
+  O Entregas acha o entregador pelo **NOME** no cadastro (tabela `Entregador`, ativos, no Supabase `wytyocyqesgkelwgjjxm`
+  — o MESMO banco do app Entregas) e manda pelo WAHA. Telefone mudou lá → zap já vai pro número novo.
+- **Travas (todas na tela ADM):** master "Ligar o espelho no WhatsApp" + 📲 ZAP por tipo de mensagem (e no "vai atrasar")
+  + **dias da semana** (`whatsappNotify.days`, vazio = todo dia, conta o dia do TURNO) + **anti-enxurrada**: no máx.
+  **1 zap por pedido** e **N por entregador no turno** (`whatsappNotify.maxPorTurno`, padrão 5; 0 = sem limite).
+- **Por que o limite:** entregador já ignora o chat do Foody (o monitor manda 35–52 msgs/dia pra um mesmo entregador:
+  aceita + sai + vai atrasar por pedido). O zap só funciona se chegar pouco.
+- **Decisão do John:** master **DESLIGADO**; ele liga só aos **domingos** e escolhe as mensagens. Não ligar por conta própria.
+- **Diagnóstico:** `GET /api/wa-status?k=<mapToken>` → master, dias, valeHoje, maxPorTurno, zapsNoTurno, tokenConfigurado, tipos.
+  Cada envio vira log `wa_mirror` (enviado true/false + motivo) no histórico do dia (`/api/log?date=AAAA-MM-DD&k=...`).
+- ⚠️ Status "Em preparação" do CardápioWeb NÃO prova que o pedido não está pronto (alguém pode voltar o status
+  depois do Pronto; o Foody não recebe a volta). Quem diz se está pronto é o **Foody**. (Caso #2 de 02/12, regra revertida.)
+
 # 💡 Ideias pendentes (não construídas)
 
 - **Agrupar por localização quando sai com 1** — quando o entregador sai com só 1 pedido,
