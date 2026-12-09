@@ -211,8 +211,18 @@ const ENTREGAS_TOKEN = process.env.ENTREGAS_TOKEN || '';
 const _waDedup = new Map(); // key -> ts
 const WA_DEDUP_MS = 5 * 60 * 1000;
 
+// Dias da semana em que o zap vale (0=domingo … 6=sábado). Vazio = todos os dias.
+// Usa o dia do TURNO (operationalDate): domingo à noite depois da meia-noite ainda é domingo.
+function waDiaLiberado() {
+  const dias = (config.whatsappNotify || {}).days;
+  if (!Array.isArray(dias) || dias.length === 0) return true;
+  const dow = new Date(operationalDate() + 'T12:00:00Z').getUTCDay();
+  return dias.includes(dow);
+}
+
 function notifyCourierWhatsApp(courierName, text, kind) {
   if (!(config.whatsappNotify || {}).enabled) return;         // master off
+  if (!waDiaLiberado()) return;                                // fora dos dias escolhidos
   if (!courierName || !text) return;
   if (!ENTREGAS_TOKEN) {
     console.warn('[WA-MIRROR] ENTREGAS_TOKEN não configurado — pulando');
@@ -2212,6 +2222,8 @@ app.get('/api/wa-status', (req, res) => {
   tipos.shiftEnd = { foody: !!se.enabled, whatsapp: !!se.whatsapp };
   res.json({
     master: !!(config.whatsappNotify || {}).enabled,
+    dias: (config.whatsappNotify || {}).days || [],
+    valeHoje: waDiaLiberado(),
     tokenConfigurado: !!ENTREGAS_TOKEN,
     entregasUrl: ENTREGAS_URL,
     tipos,
@@ -2349,7 +2361,11 @@ app.post('/api/admin/access', (req, res) => {
     };
   }
   if (req.body.whatsappNotify && typeof req.body.whatsappNotify === 'object') {
-    config.whatsappNotify = { enabled: !!req.body.whatsappNotify.enabled };
+    const d = req.body.whatsappNotify.days;
+    config.whatsappNotify = {
+      enabled: !!req.body.whatsappNotify.enabled,
+      days: Array.isArray(d) ? [...new Set(d.map(Number).filter(n => n >= 0 && n <= 6))] : ((config.whatsappNotify || {}).days || []),
+    };
   }
   if (req.body.willLate && typeof req.body.willLate === 'object') {
     const w = req.body.willLate;
