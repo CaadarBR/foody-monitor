@@ -214,7 +214,11 @@ const WA_DEDUP_MS = 5 * 60 * 1000;
 function notifyCourierWhatsApp(courierName, text, kind) {
   if (!(config.whatsappNotify || {}).enabled) return;         // master off
   if (!courierName || !text) return;
-  if (!ENTREGAS_TOKEN) { console.warn('[WA-MIRROR] ENTREGAS_TOKEN não configurado — pulando'); return; }
+  if (!ENTREGAS_TOKEN) {
+    console.warn('[WA-MIRROR] ENTREGAS_TOKEN não configurado — pulando');
+    if (!notifyCourierWhatsApp._avisouSemToken) { notifyCourierWhatsApp._avisouSemToken = true; appendLog({ type: 'wa_mirror', courierName, msg: text, alertType: kind, enviado: false, motivo: 'ENTREGAS_TOKEN não configurado no servidor' }); }
+    return;
+  }
   const key = `${courierName}|${kind}|${text}`;
   const now = Date.now();
   const last = _waDedup.get(key);
@@ -2195,6 +2199,24 @@ function validMapToken(req) {
 function hasDataAccess(req) {
   return ipAllowed(req) || isAdmin(req) || validMapToken(req);
 }
+
+// Diagnóstico do espelho no WhatsApp (só booleanos, sem segredo): o que está ligado e últimos envios.
+app.get('/api/wa-status', (req, res) => {
+  if (!hasDataAccess(req)) return res.status(401).json({ error: 'sem acesso' });
+  const msgs = mergedAutoMessages();
+  const tipos = {};
+  for (const [t, m] of Object.entries(msgs)) tipos[t] = { foody: !!m.auto, whatsapp: !!m.whatsapp };
+  const wl = config.willLate || {};
+  tipos.willlate = { foody: wl.enabled !== false, whatsapp: !!wl.whatsapp };
+  const se = config.shiftEndMessage || {};
+  tipos.shiftEnd = { foody: !!se.enabled, whatsapp: !!se.whatsapp };
+  res.json({
+    master: !!(config.whatsappNotify || {}).enabled,
+    tokenConfigurado: !!ENTREGAS_TOKEN,
+    entregasUrl: ENTREGAS_URL,
+    tipos,
+  });
+});
 
 // Pedidos em andamento pro MAPA (pino no destino + entregador). Coordenada vem do CardápioWeb.
 app.get('/api/map-orders', (req, res) => {
