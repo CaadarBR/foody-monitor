@@ -821,6 +821,11 @@
           <label><input type="checkbox" data-dow="5"> Sex</label>
           <label><input type="checkbox" data-dow="6"> Sáb</label>
         </div>
+        <div style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:8px;">
+          <span>Máx. de zaps por entregador no turno:</span>
+          <input type="number" id="waMaxPorTurno" min="0" max="50" style="width:70px;" class="form-input">
+          <span style="opacity:.7">(0 = sem limite · sempre no máx. 1 zap por pedido)</span>
+        </div>
         <div class="help-box" style="margin-bottom:8px;">
           Com o master ligado, cada mensagem marcada com <b>“📲 zap”</b> (abaixo e no “vai atrasar”) também é
           enviada no <b>WhatsApp</b> do entregador. O número vem <b>sempre do cadastro do app Entregas</b>
@@ -1728,6 +1733,7 @@ async function loadAdminExtras() {
     document.getElementById('whatsappNotifyEnabled').checked = !!(access.whatsappNotify || {}).enabled;
     const waDias = (access.whatsappNotify || {}).days || [];
     document.querySelectorAll('#waDays input[data-dow]').forEach(cb => { cb.checked = waDias.includes(Number(cb.dataset.dow)); });
+    document.getElementById('waMaxPorTurno').value = (access.whatsappNotify || {}).maxPorTurno ?? 5;
     // Guarda o que já estava LIGADO — pra confirmar só quando ativar algo novo.
     accessCache = {
       autoBlock:            !!ab.enabled,
@@ -1820,6 +1826,7 @@ async function saveSettings() {
   const whatsappNotify = {
     enabled: document.getElementById('whatsappNotifyEnabled').checked,
     days: [...document.querySelectorAll('#waDays input[data-dow]:checked')].map(cb => Number(cb.dataset.dow)),
+    maxPorTurno: (v => v === '' ? 5 : Math.max(0, parseInt(v) || 0))(document.getElementById('waMaxPorTurno').value.trim()),
   };
 
   // Confirma quando o ADM LIGA algo que manda ação real pro entregador (mensagem auto / block / despacho)

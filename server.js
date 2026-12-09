@@ -198,7 +198,7 @@ function maybeAutoMessage(type, courierName, vars = {}) {
       })
       .catch(e => console.error(`[AUTO-MSG:${type}]`, e.message));
   }
-  if (m.whatsapp) notifyCourierWhatsApp(courierName, m.text, type);
+  if (m.whatsapp) notifyCourierWhatsApp(courierName, m.text, type, vars.pedido);
 }
 
 // ── Espelho no WhatsApp do entregador ──────────────────────────────────────────
@@ -220,10 +220,30 @@ function waDiaLiberado() {
   return dias.includes(dow);
 }
 
-function notifyCourierWhatsApp(courierName, text, kind) {
+// Anti-enxurrada (zap só funciona se chegar pouco): no máx. 1 zap por pedido e
+// no máx. N zaps por entregador no turno (config.whatsappNotify.maxPorTurno, padrão 5; 0 = sem limite).
+// Contagem em memória por turno (operationalDate) — zera sozinha no turno seguinte.
+const _waTurno = { data: null, porEntregador: new Map(), pedidos: new Set() };
+function waTurnoAtual() {
+  const d = operationalDate();
+  if (_waTurno.data !== d) { _waTurno.data = d; _waTurno.porEntregador.clear(); _waTurno.pedidos.clear(); }
+  return _waTurno;
+}
+
+function notifyCourierWhatsApp(courierName, text, kind, pedido) {
   if (!(config.whatsappNotify || {}).enabled) return;         // master off
   if (!waDiaLiberado()) return;                                // fora dos dias escolhidos
   if (!courierName || !text) return;
+  const turno = waTurnoAtual();
+  const nomeKey = String(courierName).trim().toLowerCase();
+  const nums = String(pedido == null ? '' : pedido).split(',').map(s => s.trim().replace(/^#/, '')).filter(Boolean);
+  if (nums.length && nums.every(n => turno.pedidos.has(n))) return; // esse(s) pedido(s) já levaram zap
+  const max = Number.isFinite(+(config.whatsappNotify || {}).maxPorTurno) ? +(config.whatsappNotify || {}).maxPorTurno : 5;
+  const jaFoi = turno.porEntregador.get(nomeKey) || 0;
+  if (max > 0 && jaFoi >= max) {
+    if (jaFoi === max) { turno.porEntregador.set(nomeKey, jaFoi + 1); appendLog({ type: 'wa_mirror', courierName, msg: text, alertType: kind, enviado: false, motivo: `limite de ${max} zaps no turno atingido` }); }
+    return;
+  }
   if (!ENTREGAS_TOKEN) {
     console.warn('[WA-MIRROR] ENTREGAS_TOKEN não configurado — pulando');
     if (!notifyCourierWhatsApp._avisouSemToken) { notifyCourierWhatsApp._avisouSemToken = true; appendLog({ type: 'wa_mirror', courierName, msg: text, alertType: kind, enviado: false, motivo: 'ENTREGAS_TOKEN não configurado no servidor' }); }
@@ -235,6 +255,8 @@ function notifyCourierWhatsApp(courierName, text, kind) {
   if (last && now - last < WA_DEDUP_MS) return;               // já mandou isso há pouco
   _waDedup.set(key, now);
   if (_waDedup.size > 500) { for (const [k, ts] of _waDedup) if (now - ts > WA_DEDUP_MS) _waDedup.delete(k); }
+  turno.porEntregador.set(nomeKey, jaFoi + 1);
+  nums.forEach(n => turno.pedidos.add(n));
 
   fetch(`${ENTREGAS_URL}/api/entregadores/notificar`, {
     method: 'POST',
@@ -1114,7 +1136,7 @@ function trackOrderStages(ordersByCourierList) {
           sendNudgeMessage(courier, txt)
             .then(() => appendLog({ type: 'auto_willlate', courierName: courier, num: prev.num }))
             .catch(e => console.error('[WILLLATE]', e.message));
-          if (wl.whatsapp) notifyCourierWhatsApp(courier, txt, 'willlate');
+          if (wl.whatsapp) notifyCourierWhatsApp(courier, txt, 'willlate', prev.num);
           console.log(`[WILLLATE] ${courier} #${prev.num} (${o.status}) — ${quando}`);
         }
       }
@@ -2224,6 +2246,8 @@ app.get('/api/wa-status', (req, res) => {
     master: !!(config.whatsappNotify || {}).enabled,
     dias: (config.whatsappNotify || {}).days || [],
     valeHoje: waDiaLiberado(),
+    maxPorTurno: (config.whatsappNotify || {}).maxPorTurno ?? 5,
+    zapsNoTurno: Object.fromEntries(waTurnoAtual().porEntregador),
     tokenConfigurado: !!ENTREGAS_TOKEN,
     entregasUrl: ENTREGAS_URL,
     tipos,
@@ -2365,6 +2389,9 @@ app.post('/api/admin/access', (req, res) => {
     config.whatsappNotify = {
       enabled: !!req.body.whatsappNotify.enabled,
       days: Array.isArray(d) ? [...new Set(d.map(Number).filter(n => n >= 0 && n <= 6))] : ((config.whatsappNotify || {}).days || []),
+      maxPorTurno: req.body.whatsappNotify.maxPorTurno != null
+        ? Math.max(0, Math.min(50, parseInt(req.body.whatsappNotify.maxPorTurno) || 0))
+        : ((config.whatsappNotify || {}).maxPorTurno ?? 5),
     };
   }
   if (req.body.willLate && typeof req.body.willLate === 'object') {
