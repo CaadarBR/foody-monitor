@@ -852,6 +852,10 @@ let shiftClosing      = false; // true quando a loja fechou e não há mais nada
 let shiftEndAlertedDate = null; // opDate em que já disparei o ALERTA "Expediente encerrado" (1x por turno)
 let shiftEndMsgSentDate  = null; // opDate em que já MANDEI a msg pros entregadores (flag separada do alerta:
                                  // assim, ligar o toggle DEPOIS do encerramento ainda dispara na volta seguinte)
+let turnoMovimentoDate = null;   // opDate em que o turno TEVE movimento (loja aberta / pedido pronto / em rota).
+                                 // Sem isso, entregador que ficou conectado pela virada das 05:00 fazia o turno
+                                 // NOVO parecer "com expediente" e o aviso de encerrado saía às 05:00 (11/12).
+const conectadosNaVirada = new Set(); // nomes que já estavam online quando o turno virou (não é "conectou" de verdade)
 
 let lastCookieAlertAt = 0;
 let consecutiveFailures = 0;
@@ -869,6 +873,7 @@ function saveState() {
       shiftClosing,
       shiftEndAlertedDate,
       shiftEndMsgSentDate,
+      turnoMovimentoDate,
       savedAt:         Date.now(),
     }));
   } catch (e) { console.error('[WRITE-FAIL saveState]', STATE_FILE, e.message); }
@@ -888,6 +893,7 @@ function loadState() {
     shiftClosing     = !!raw.shiftClosing;
     shiftEndAlertedDate = raw.shiftEndAlertedDate || null;
     shiftEndMsgSentDate = raw.shiftEndMsgSentDate || null;
+    turnoMovimentoDate  = raw.turnoMovimentoDate  || null;
     // Restart depois que o turno já encerrou (alerta já disparou hoje) NÃO deve re-mandar a msg
     // pros entregadores do nada — seed a flag pra considerar o turno "já tratado". (evita blast ao
     // subir deploy na madrugada). A rescue de "liguei o toggle depois" segue valendo sem restart.
@@ -1270,9 +1276,14 @@ function processTracking(trackingList, ordersByCourierList) {
       if (!courierOnlineSince.has(name)) {
         courierOnlineSince.set(name, now);
         appendLog({ type: 'courier_online', courierName: name, status });
-        // Histórico da tela: 1ª conexão do dia (sem push/som — só registro)
-        addAlert('online', `${name} conectou (1ª vez hoje)`, name, {}, { push: false });
-        maybeAutoMessage('online', name);
+        if (conectadosNaVirada.has(name)) {
+          // Ficou conectado pela virada das 05:00 — não é conexão nova; sem alerta nem msg.
+          conectadosNaVirada.delete(name);
+        } else {
+          // Histórico da tela: 1ª conexão do dia (sem push/som — só registro)
+          addAlert('online', `${name} conectou (1ª vez hoje)`, name, {}, { push: false });
+          maybeAutoMessage('online', name);
+        }
       } else if (courierLastDrop.has(name)) {
         // Voltou depois de sair do mapa (só conta saída confirmada — flicker de 1 poll não entra)
         const foraMin = Math.max(1, Math.round((now - courierLastDrop.get(name)) / 60000));
@@ -1798,6 +1809,9 @@ async function doPoll() {
     const today = operationalDate();
     if (today !== currentOpDate) {
       currentOpDate = today;
+      // Quem ainda está conectado na virada não "conectou" agora — não gera alerta/msg de conexão.
+      conectadosNaVirada.clear();
+      for (const c of courierMap.values()) if (c && c.name) conectadosNaVirada.add(c.name);
       // Zera geral na virada do turno — sem carregar timer de ninguém pro dia seguinte.
       courierMap.clear();
       courierOnlineSince.clear();
@@ -1874,7 +1888,10 @@ async function doPoll() {
     // Só encerra um turno que TEVE expediente (alguém conectou nele). Sem isso, na virada das 05:00
     // o turno NOVO (loja fechada, ninguém online) era dado como "encerrado" na hora — e o aviso
     // de verdade (madrugada seguinte) não saía mais, porque a flag do dia já estava marcada.
-    const turnoTeveExpediente = courierOnlineSince.size > 0;
+    // E precisa ter tido MOVIMENTO no turno (loja abriu, pedido pronto ou em rota): entregador que só
+    // ficou conectado pela virada não conta (bug 11/12: aviso saiu às 05:00 por causa disso).
+    if (storeOpen === true || !noActiveOrders || readyOrdersCount > 0) turnoMovimentoDate = currentOpDate;
+    const turnoTeveExpediente = courierOnlineSince.size > 0 && turnoMovimentoDate === currentOpDate;
     if (idleNow && turnoTeveExpediente && (shiftEndAlertedDate !== currentOpDate || msgPending) && !(await temPedidoPendenteCW())) {
       if (shiftEndAlertedDate !== currentOpDate) {
         shiftEndAlertedDate = currentOpDate;
