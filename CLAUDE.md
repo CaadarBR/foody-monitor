@@ -21,6 +21,7 @@ Existem DOIS sistemas que falam com o **mesmo Foody** (mesma conta/sessão) e **
   (header `x-cron-secret` = env **`ENTREGAS_TOKEN`**, já configurada no Easypanel = CRON_SECRET do Entregas) com `{nome, texto}`.
   O Entregas acha o entregador pelo **NOME** no cadastro (tabela `Entregador`, ativos, no Supabase `wytyocyqesgkelwgjjxm`
   — o MESMO banco do app Entregas) e manda pelo WAHA. Telefone mudou lá → zap já vai pro número novo.
+  **Sai pela sessão WAHA `default` (558288568505, número da pizzaria)** — NUNCA pela JOHN (pessoal). Entregas aeb7683, 12/12.
 - **Travas (todas na tela ADM):** master "Ligar o espelho no WhatsApp" + 📲 ZAP por tipo de mensagem (e no "vai atrasar")
   + **dias da semana** (`whatsappNotify.days`, vazio = todo dia, conta o dia do TURNO) + **anti-enxurrada**: no máx.
   **1 zap por pedido** e **N por entregador no turno** (`whatsappNotify.maxPorTurno`, padrão 5; 0 = sem limite).
