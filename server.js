@@ -1750,6 +1750,29 @@ function shiftEndRecipients() {
   ].filter(Boolean))];
 }
 
+// Avisa o app Entregas que o expediente encerrou → ele calcula e manda as DIÁRIAS de cada
+// entregador (número do cadastro do Entregas). Espera DIARIAS_DELAY_MIN (padrão 30) pro
+// relatório do Foody fechar com a última entrega. Quem decide se manda é o Entregas (toggle
+// "Envio automático" lá); se estiver desligado ele só responde "nada ativo". Se o monitor
+// reiniciar no meio da espera, o Entregas tem o horário-garantia (06h) e manda do mesmo jeito.
+// Idempotente lá dos dois lados (1x por turno + Diaria.enviada por pessoa).
+const DIARIAS_DELAY_MIN = Math.max(0, Number(process.env.DIARIAS_DELAY_MIN ?? 30) || 0);
+let diariasAgendadasDate = null;
+function agendarDiariasEntregas(opDate) {
+  if (diariasAgendadasDate === opDate) return;
+  diariasAgendadasDate = opDate;
+  if (!ENTREGAS_TOKEN) { console.warn('[DIARIAS] ENTREGAS_TOKEN não configurado — Entregas manda pelo horário-garantia'); return; }
+  console.log(`[DIARIAS] expediente encerrado (${opDate}) — aviso o Entregas em ${DIARIAS_DELAY_MIN} min`);
+  setTimeout(() => {
+    fetch(`${ENTREGAS_URL}/api/cron/fim-expediente`, { method: 'POST', headers: { 'x-cron-secret': ENTREGAS_TOKEN } })
+      .then(r => r.json().catch(() => ({})).then(j => {
+        console.log(`[DIARIAS] Entregas respondeu ${r.status}:`, JSON.stringify(j).slice(0, 300));
+        appendLog({ type: 'diarias_fim_expediente', opDate, status: r.status, resposta: j });
+      }))
+      .catch(e => console.error('[DIARIAS]', e.message));
+  }, DIARIAS_DELAY_MIN * 60 * 1000);
+}
+
 // Manda a mensagem única de "fim de expediente" pros entregadores do turno. 1x por turno no
 // automático. force=true ignora o toggle (usado pelo botão "enviar agora / teste"). Dedup por nome.
 function sendShiftEndMessages(force = false, overrideText = null) {
@@ -1898,6 +1921,7 @@ async function doPoll() {
         // Push pro John só se ele deixou ligado (notifyOwner). O alerta na tela fica sempre.
         const semCfg = config.shiftEndMessage || {};
         addAlert('shiftEnd', 'Expediente encerrado — sem pedidos pendentes.', null, {}, { push: semCfg.notifyOwner !== false });
+        agendarDiariasEntregas(currentOpDate);
       }
       // Mensagem de fim de expediente pros entregadores do turno (antes de qualquer desconexão do auto-shift).
       if ((config.shiftEndMessage || {}).enabled && shiftEndMsgSentDate !== currentOpDate) {
