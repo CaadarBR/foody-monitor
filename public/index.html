@@ -493,6 +493,33 @@
       outline: none;
     }
     .automsg-text:focus { border-color: var(--brand); }
+
+    /* ── Configurações arrumadas (16/12/2026) ── */
+    #settingsModal .modal { max-width: 620px; padding: 0; }
+    #settingsModal .modal-title { position: sticky; top: 0; z-index: 2; background: var(--surface); margin: 0; padding: 18px 22px; border-bottom: 1px solid var(--border); }
+    #settingsModal #adminGate { padding: 18px 22px; }
+    #adminContent { padding: 14px 18px 0; }
+    #adminContent .modal-actions { position: sticky; bottom: 0; background: var(--surface); margin: 8px -18px 0; padding: 12px 18px; border-top: 1px solid var(--border); }
+    .cfg-sec { border: 1px solid var(--border); border-radius: 12px; margin-bottom: 10px; background: rgba(255,255,255,0.02); }
+    .cfg-sec > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 13px 14px; user-select: none; }
+    .cfg-sec > summary::-webkit-details-marker { display: none; }
+    .cfg-sec > summary::after { content: '▸'; margin-left: auto; color: var(--muted); transition: transform .15s; }
+    .cfg-sec[open] > summary::after { transform: rotate(90deg); }
+    .cfg-sec > summary b { display: block; font-size: 14px; }
+    .cfg-sec > summary small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .cfg-ic { font-size: 20px; width: 28px; text-align: center; }
+    .cfg-body { padding: 4px 14px 6px; border-top: 1px solid var(--border); }
+    .cfg-body > .form-group { padding: 14px 0; margin: 0; border-bottom: 1px dashed var(--border); }
+    .cfg-body > .form-group:last-child { border-bottom: none; }
+    .cfg-body label > input[type="checkbox"] { flex: 0 0 auto; width: 16px; height: 16px; accent-color: var(--brand); }
+    .cfg-body label > span { flex: 1; line-height: 1.45; }
+    #settingsModal input[type="password"], #settingsModal input[type="text"], #settingsModal input[type="time"] {
+      width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+      color: var(--text); padding: 10px 12px; font-size: 13px; outline: none; color-scheme: dark;
+    }
+    #settingsModal input[type="time"] { width: 140px; }
+    #settingsModal .btn { font-size: 13px; padding: 9px 14px; }
+    #settingsModal .help-box code { background: rgba(255,255,255,.08); padding: 1px 4px; border-radius: 4px; font-size: 11px; }
     .cfg-inline { display: flex; gap: 10px; }
     .cfg-inline .form-group { flex: 1; margin-bottom: 0; }
 
@@ -797,7 +824,10 @@
     </div>
 
     <div id="adminContent" style="display:none;">
-      <div class="form-group" style="border:1px solid rgba(239,68,68,.35);border-radius:8px;padding:10px;">
+      <details class="cfg-sec">
+        <summary><span class="cfg-ic">🔐</span><span><b>Segurança e acesso</b><small>Aparelhos ADM, senha, IPs liberados</small></span></summary>
+        <div class="cfg-body">
+      <div class="form-group">
         <label class="form-label">📱 Aparelhos logados como ADM</label>
         <div id="sessoesAdm" style="font-size:12px;color:var(--muted);margin-bottom:8px;"></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -807,7 +837,7 @@
         <div class="help-box">Derruba o ADM de todos os outros celulares/PCs na hora, sem trocar a senha. A tela da loja (IP liberado) continua vendo o painel ao vivo.</div>
       </div>
 
-      <div class="form-group" style="border:1px solid rgba(239,68,68,.35);border-radius:8px;padding:10px;">
+      <div class="form-group">
         <label class="form-label">🔑 Trocar senha do ADM</label>
         <input type="password" id="senhaAtualAdm" placeholder="Senha atual" autocomplete="current-password">
         <input type="password" id="novaSenhaAdm" placeholder="Nova senha (mín. 6 caracteres)" style="margin-top:6px;" autocomplete="new-password">
@@ -815,6 +845,35 @@
         <button class="btn btn-secondary" style="margin-top:8px;" onclick="trocarSenhaAdm()">Trocar senha</button>
         <div class="help-box">Precisa da senha atual. Trocar também derruba os outros aparelhos.</div>
       </div>
+
+      <div class="form-group">
+        <label class="form-label">🖥️ Aparelhos liberados como LOJA</label>
+        <div id="aparelhosLoja" style="font-size:12px;color:var(--muted);margin-bottom:8px;"></div>
+        <button class="btn btn-primary" onclick="liberarEsteAparelhoLoja()">Liberar este aparelho como loja</button>
+        <div class="help-box">Abra o monitor no PC da loja, entre como ADM, clique aqui e depois saia do ADM (cadeado verde no canto).
+          O PC continua vendo <b>só o painel ao vivo</b>, sem senha. Fica preso a este navegador: outro aparelho, mesmo na mesma rede, não entra.
+          ⚠️ Limpar os dados do navegador ou usar aba anônima apaga a liberação (aí é só liberar de novo).</div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">🔒 Acesso ao painel</label>
+        <div class="help-box" style="margin-bottom:8px;">
+          Por padrão o site abre sem mostrar nenhum dado. Só aparece pra quem estiver
+          num IP liberado abaixo, ou pra quem logar como ADM MASTER (botão 🔒 no canto da tela).
+        </div>
+        <textarea id="allowedIpsInput" placeholder="IPs liberados a ver os dados sem precisar logar, um por linha..." style="min-height:60px;"></textarea>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">👥 Quem conectou (últimas 30)</label>
+        <div id="visitsList" style="max-height:180px;overflow-y:auto;font-size:12px;color:var(--muted);"></div>
+      </div>
+        </div>
+      </details>
+
+      <details class="cfg-sec">
+        <summary><span class="cfg-ic">🔌</span><span><b>Conexão com o Foody</b><small>Cookie, alerta e intervalo de consulta</small></span></summary>
+        <div class="cfg-body">
       <div class="form-group">
         <label class="form-label">Cookie de sessão</label>
         <textarea id="cookieInput" placeholder="Cole aqui o valor completo do cookie..."></textarea>
@@ -835,25 +894,20 @@
       </div>
 
       <div class="form-group">
-        <label class="form-label">🔒 Acesso ao painel</label>
-        <div class="help-box" style="margin-bottom:8px;">
-          Por padrão o site abre sem mostrar nenhum dado. Só aparece pra quem estiver
-          num IP liberado abaixo, ou pra quem logar como ADM MASTER (botão 🔒 no canto da tela).
-        </div>
-        <textarea id="allowedIpsInput" placeholder="IPs liberados a ver os dados sem precisar logar, um por linha..." style="min-height:60px;"></textarea>
-      </div>
-
-      <div class="form-group">
         <label class="form-label">⚡ Intervalo de consulta ao Foody (ms)</label>
         <input type="number" id="pollIntervalInput" value="10000" min="200" step="100">
         <div class="help-box">Quanto menor, mais rápido atualiza — mas mais risco de o Foody bloquear ou derrubar a sessão.</div>
       </div>
+        </div>
+      </details>
 
+      <details class="cfg-sec">
+        <summary><span class="cfg-ic">💬</span><span><b>Mensagens e WhatsApp</b><small>Textos, automáticas, zap e botões rápidos</small></span></summary>
+        <div class="cfg-body">
       <div class="form-group">
         <label class="form-label">📲 Notificar no WhatsApp do entregador (master)</label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
-          <input type="checkbox" id="whatsappNotifyEnabled">
-          <b>Ligar o espelho no WhatsApp</b> — sem isso, nenhum alerta vai pro zap (mesmo marcando “📲 zap” embaixo)
+          <input type="checkbox" id="whatsappNotifyEnabled"><span><b>Ligar o espelho no WhatsApp</b> — sem isso, nenhum alerta vai pro zap (mesmo marcando “📲 zap” embaixo)</span>
         </label>
         <div id="waDays" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:13px;margin-bottom:8px;">
           <span>Só nestes dias <span style="opacity:.7">(nenhum marcado = todo dia)</span>:</span>
@@ -896,12 +950,10 @@
       <div class="form-group">
         <label class="form-label">⏰ Pedido vai atrasar (avisa o entregador)</label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
-          <input type="checkbox" id="willLateEnabled">
-          Avisar quando ele <b>não aceitou</b> o pedido e o <b>prazo está estourando</b>
+          <input type="checkbox" id="willLateEnabled"><span>Avisar quando ele <b>não aceitou</b> o pedido e o <b>prazo está estourando</b></span>
         </label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
-          <input type="checkbox" id="willLateWhatsapp">
-          📲 Espelhar também no <b>WhatsApp</b> do entregador (precisa do master 📲 ligado)
+          <input type="checkbox" id="willLateWhatsapp"><span>📲 Espelhar também no <b>WhatsApp</b> do entregador (precisa do master 📲 ligado)</span>
         </label>
         <div style="display:flex;gap:10px;">
           <div class="form-group" style="margin-bottom:0;flex:1;">
@@ -931,12 +983,16 @@
         <div id="quickMsgList"></div>
         <button type="button" class="btn btn-secondary" style="font-size:12px;padding:7px 12px;margin-top:4px;" onclick="addQuickMsg()">+ Adicionar botão</button>
       </div>
+        </div>
+      </details>
 
+      <details class="cfg-sec">
+        <summary><span class="cfg-ic">🤖</span><span><b>Automações no Foody</b><small>Block automático e pedidos por entregador</small></span></summary>
+        <div class="cfg-body">
       <div class="form-group">
         <label class="form-label">⛔ Block automático (desconectar no app)</label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
-          <input type="checkbox" id="autoBlockEnabled">
-          Desconectar (forçar <b>offline</b> no app) quem segurar um pedido sem aceitar por muito tempo
+          <input type="checkbox" id="autoBlockEnabled"><span>Desconectar (forçar <b>offline</b> no app) quem segurar um pedido sem aceitar por muito tempo</span>
         </label>
         <div class="cfg-inline">
           <div class="form-group">
@@ -957,8 +1013,7 @@
       <div class="form-group">
         <label class="form-label">🔀 Pedidos por entregador (dinâmico)</label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
-          <input type="checkbox" id="autoDispatchEnabled">
-          Ajustar sozinho o <b>máx. de pedidos por entregador</b> conforme o movimento
+          <input type="checkbox" id="autoDispatchEnabled"><span>Ajustar sozinho o <b>máx. de pedidos por entregador</b> conforme o movimento</span>
         </label>
         <div class="cfg-inline">
           <div class="form-group" style="margin-bottom:0;">
@@ -979,12 +1034,16 @@
           (risco de bloqueio/queda de sessão). Padrão: <b>desligado</b>, 2000ms.
         </div>
       </div>
+        </div>
+      </details>
 
+      <details class="cfg-sec">
+        <summary><span class="cfg-ic">🌙</span><span><b>Fim do expediente</b><small>Desligar/religar, mensagem e webhook</small></span></summary>
+        <div class="cfg-body">
       <div class="form-group">
         <label class="form-label">🌙 Desligar no fim do expediente / religar no horário</label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
-          <input type="checkbox" id="autoShiftEnabled">
-          Ao <b>encerrar o expediente</b>, desconectar <b>todos</b> e religar só quem estava ativo
+          <input type="checkbox" id="autoShiftEnabled"><span>Ao <b>encerrar o expediente</b>, desconectar <b>todos</b> e religar só quem estava ativo</span>
         </label>
         <div class="form-group" style="margin-bottom:0;">
           <label class="form-label">Horário de volta (HH:MM)</label>
@@ -1001,12 +1060,10 @@
       <div class="form-group">
         <label class="form-label">📨 Mensagem de fim de expediente</label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
-          <input type="checkbox" id="shiftEndMsgEnabled">
-          📨 Avisar os <b>entregadores</b> (manda a mensagem abaixo no chat do Foody)
+          <input type="checkbox" id="shiftEndMsgEnabled"><span>📨 Avisar os <b>entregadores</b> (manda a mensagem abaixo no chat do Foody)</span>
         </label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
-          <input type="checkbox" id="shiftEndMsgNotifyOwner">
-          🔔 Me avisar no <b>meu celular</b> (notificação push de "expediente encerrado")
+          <input type="checkbox" id="shiftEndMsgNotifyOwner"><span>🔔 Me avisar no <b>meu celular</b> (notificação push de "expediente encerrado")</span>
         </label>
         <textarea id="shiftEndMsgText" maxlength="300" style="font-family:inherit;min-height:60px;">Expediente encerrado. Obrigado pelo trabalho de hoje! 🌙</textarea>
         <button type="button" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;margin-top:8px;" onclick="sendShiftEndTest()">📨 Enviar agora (teste)</button>
@@ -1034,11 +1091,8 @@
           <div id="webhookTesteRes" style="margin-top:4px;"></div>
         </div>
       </div>
-
-      <div class="form-group">
-        <label class="form-label">👥 Quem conectou (últimas 30)</label>
-        <div id="visitsList" style="max-height:180px;overflow-y:auto;font-size:12px;color:var(--muted);"></div>
-      </div>
+        </div>
+      </details>
 
       <div class="modal-actions">
         <button class="btn btn-secondary" onclick="closeSettings()">Cancelar</button>
@@ -1259,8 +1313,7 @@ function renderMaxOrdersChip(state) {
 
 async function fetchState() {
   try {
-    const headers = adminPass ? { 'x-admin-token': adminPass } : {};
-    const state = await fetch('/api/state', { headers }).then(r => r.json());
+    const state = await fetch('/api/state', { headers: authHeaders() }).then(r => r.json());
     applyState(state);
   } catch (e) {
     setStatus('error');
@@ -1272,7 +1325,8 @@ let eventSource = null;
 
 function connectStream() {
   if (eventSource) eventSource.close();
-  const url = adminPass ? `/api/stream?adminToken=${encodeURIComponent(adminPass)}` : '/api/stream';
+  const qs = [adminPass && 'adminToken=' + encodeURIComponent(adminPass), lojaToken && 'lojaToken=' + encodeURIComponent(lojaToken)].filter(Boolean).join('&');
+  const url = '/api/stream' + (qs ? '?' + qs : '');
   eventSource = new EventSource(url);
   eventSource.onmessage = e => {
     try { applyState(JSON.parse(e.data)); } catch (err) {}
@@ -1659,6 +1713,40 @@ function fmtDateBR(dateStr) {
 // A senha antiga guardada (admMasterPass) é apagada: todo aparelho precisa logar de novo.
 localStorage.removeItem('admMasterPass');
 let adminPass       = localStorage.getItem('admToken') || '';
+let lojaToken       = localStorage.getItem('lojaToken') || ''; // PC liberado como "loja" (só painel ao vivo)
+function authHeaders() {
+  const h = {};
+  if (adminPass) h['x-admin-token'] = adminPass;
+  if (lojaToken) h['x-loja-token'] = lojaToken;
+  return h;
+}
+async function liberarEsteAparelhoLoja() {
+  const nome = prompt('Nome deste aparelho (ex.: PC do caixa):', 'PC do caixa');
+  if (nome === null) return;
+  const r = await fetch('/api/admin/loja-devices', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ nome }) })
+    .then(r => r.json()).catch(() => ({ ok: false }));
+  if (!r.ok) { alert('Não deu: ' + (r.erro || 'erro')); return; }
+  lojaToken = r.token; localStorage.setItem('lojaToken', r.token);
+  alert('Pronto! Este aparelho está liberado como LOJA. Agora pode sair do ADM (cadeado verde no canto ou "Sair deste aparelho"): ele continua vendo o painel ao vivo.');
+  carregarAparelhosLoja();
+}
+async function removerAparelhoLoja(id, nome) {
+  if (!confirm(`Tirar a liberação de "${nome}"? Ele volta a ver o cadeado.`)) return;
+  await fetch('/api/admin/loja-devices/remove', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ id }) }).catch(() => {});
+  carregarAparelhosLoja();
+}
+async function carregarAparelhosLoja() {
+  const box = document.getElementById('aparelhosLoja');
+  if (!box) return;
+  const r = await fetch('/api/admin/loja-devices', { headers: authHeaders() }).then(r => r.json()).catch(() => null);
+  if (!r || !r.ok) { box.textContent = ''; return; }
+  const hora = ms => new Date(ms).toLocaleString('pt-BR', { timeZone: 'America/Maceio', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '' }[c]));
+  box.innerHTML = r.aparelhos.length ? r.aparelhos.map(d =>
+    `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">${d.esteAparelho ? '👉 ' : ''}<span style="flex:1"><b>${esc(d.nome)}</b> · IP ${esc(d.ip)} · último uso ${hora(d.ultimo)}</span>` +
+    `<button class="btn btn-secondary" style="font-size:11px;padding:4px 8px;" onclick="removerAparelhoLoja('${esc(d.id)}', '${esc(d.nome)}')">Remover</button></div>`).join('')
+    : 'Nenhum aparelho liberado ainda.';
+}
 let isAdminUnlocked = false;
 
 // Login com a senha digitada → recebe o token do aparelho.
@@ -1731,7 +1819,10 @@ async function submitAdminPassword() {
 
 // ─── Login discreto (canto da tela) ───────────────────────────────────────────
 function openLoginPopup() {
-  if (isAdminUnlocked) return; // já logado, nada a fazer
+  if (isAdminUnlocked) { // já logado: o cadeado verde serve pra SAIR do ADM neste aparelho
+    if (confirm('Sair do ADM neste aparelho?' + (lojaToken ? ' Ele continua vendo o painel ao vivo (liberado como loja).' : ''))) sairAdm();
+    return;
+  }
   document.getElementById('loginModal').classList.add('open');
 }
 
@@ -1756,7 +1847,7 @@ async function submitCornerLogin() {
 function updateCornerLoginBtn() {
   const btn = document.getElementById('cornerLoginBtn');
   btn.classList.toggle('unlocked', isAdminUnlocked);
-  btn.title = isAdminUnlocked ? 'Logado como ADM MASTER' : 'Login ADM MASTER';
+  btn.title = isAdminUnlocked ? 'Logado como ADM MASTER — clique pra sair' : 'Login ADM MASTER';
   document.body.classList.toggle('is-adm', isAdminUnlocked); // mostra os botões .adm-only
   ensureMapBtn();
 }
@@ -1960,6 +2051,7 @@ async function testarWebhooks() {
 async function loadAdminExtras() {
   const headers = { 'x-admin-token': adminPass };
   carregarSessoesAdm();
+  carregarAparelhosLoja();
 
   const access = await fetch('/api/admin/access', { headers }).then(r => r.json()).catch(() => null);
   if (access) {
@@ -2234,7 +2326,7 @@ function pushNotification(title, body) {
 async function dismissAlert(id) {
   await fetch('/api/alerts/dismiss', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ id }),
   }).catch(() => {});
   knownAlertIds.delete(id);

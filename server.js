@@ -128,6 +128,7 @@ function loadConfig() {
       if (Array.isArray(saved.zones)) config.zones = saved.zones;
       if (saved.mapToken) config.mapToken = saved.mapToken;
       if (saved.webhooks && typeof saved.webhooks === 'object') config.webhooks = saved.webhooks;
+      if (Array.isArray(saved.lojaDevices)) config.lojaDevices = saved.lojaDevices;
     } catch (e) {}
   }
   // Webhooks (ex.: "expediente encerrado" pra outras aplicações). Chave secreta gerada 1x.
@@ -2377,8 +2378,50 @@ function validMapToken(req) {
 function adminOuLinkPrivado(req) {
   return isAdmin(req) || validMapToken(req);
 }
+// ── Aparelhos da LOJA (16/12/2026) ──────────────────────────────────────────────
+// O ADM, logado no PC da loja, clica "Liberar este aparelho como loja": gera um token que
+// fica SÓ naquele navegador. Depois ele sai do ADM e o PC continua vendo o painel ao vivo
+// (nível loja, igual IP liberado — nada de ADM). Mais preso que o IP: outro aparelho na
+// mesma rede não entra. Removível pela tela ADM.
+if (!Array.isArray(config.lojaDevices)) config.lojaDevices = [];
+let _lojaSaveTs = 0;
+function lojaDeviceOk(req) {
+  const t = String(req.headers['x-loja-token'] || req.query.lojaToken || '');
+  if (!t) return false;
+  const d = config.lojaDevices.find(x => x.token === t);
+  if (!d) return false;
+  d.ultimo = Date.now(); d.ip = (req.ip || '').replace('::ffff:', '');
+  if (Date.now() - _lojaSaveTs > 5 * 60000) { _lojaSaveTs = Date.now(); saveConfig(); }
+  return true;
+}
+app.post('/api/admin/loja-devices', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ ok: false, erro: 'só ADM' });
+  const nome = String((req.body || {}).nome || '').trim().slice(0, 40) || 'PC da loja';
+  const c = require('crypto');
+  const d = { id: c.randomBytes(4).toString('hex'), token: c.randomBytes(24).toString('hex'), nome,
+    criado: Date.now(), ultimo: Date.now(), ip: (req.ip || '').replace('::ffff:', ''), ua: String(req.headers['user-agent'] || '').slice(0, 160) };
+  config.lojaDevices.push(d); saveConfig();
+  appendLog({ type: 'loja_device_add', nome, id: d.id });
+  res.json({ ok: true, token: d.token, id: d.id, nome });
+});
+app.get('/api/admin/loja-devices', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ ok: false });
+  const meu = String(req.headers['x-loja-token'] || '');
+  res.json({ ok: true, aparelhos: config.lojaDevices.map(({ token, ...d }) => ({ ...d, esteAparelho: !!meu && token === meu })) });
+});
+app.post('/api/admin/loja-devices/remove', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ ok: false, erro: 'só ADM' });
+  const id = String((req.body || {}).id || '');
+  const antes = config.lojaDevices.length;
+  config.lojaDevices = config.lojaDevices.filter(d => d.id !== id);
+  saveConfig();
+  for (const c of [...sseClients]) { try { c.res.end(); } catch (e) {} }
+  appendLog({ type: 'loja_device_remove', id });
+  res.json({ ok: true, removido: antes - config.lojaDevices.length });
+});
+
 function hasDataAccess(req) {
-  return ipAllowed(req) || isAdmin(req) || validMapToken(req);
+  return ipAllowed(req) || lojaDeviceOk(req) || isAdmin(req) || validMapToken(req);
 }
 
 // Diagnóstico do espelho no WhatsApp (só booleanos, sem segredo): o que está ligado e últimos envios.
