@@ -1877,7 +1877,14 @@ async function doPoll() {
         pending: (orders.pendingOrdersByCompany || []).length,
         ready: readyOrdersCount,
         online, busy, free: Math.max(0, online - busy),
-        couriers: [...courierMap.values()].map(c => ({ name: c.name, status: c.status, active: c.activeOrderCount || 0 })),
+        // lat/lng/d (distância da loja em m) → o Analisador separa "aguardando na pizzaria" de
+        // "parado fora sem pedido" minuto a minuto (16/12/2026).
+        couriers: [...courierMap.values()].map(c => {
+          const temGps = typeof c.lat === 'number' && typeof c.lng === 'number' && !(c.lat === 0 && c.lng === 0);
+          const sc = storeCoords();
+          return { name: c.name, status: c.status, active: c.activeOrderCount || 0,
+            ...(temGps ? { lat: +c.lat.toFixed(5), lng: +c.lng.toFixed(5), d: Math.round(haversineM(c.lat, c.lng, sc.lat, sc.lng)) } : {}) };
+        }),
       });
     }
 
@@ -2791,6 +2798,125 @@ app.get('/api/relatorio', (req, res) => {
     res.json({ ok: true, ...r });
   } catch (e) {
     console.error('[RELATORIO]', e.message);
+    res.status(500).json({ ok: false, erro: e.message });
+  }
+});
+
+// ── Analisador de tempo de entrega (aba ⏱️, pedido do John 16/12/2026) ─────────
+// Lê os logs diários e devolve, por ENTREGADOR e por PEDIDO, todos os tempos:
+//   aceite (recebeu→aceitou), saída (aceitou→saiu), entrega (saiu→entregue), total (soma),
+//   retorno (fim da última entrega→entrou no raio de 2km).
+// E, pelos snapshots de 1/min (com GPS a partir de 16/12), o tempo SEM pedido dividido em:
+//   aguardando na pizzaria (normal) · parado fora (anormal) · andando fora (voltando) · sem GPS.
+// Aceite/saída acima de 5min (ACCEPT_DELAY_MS) = fora do normal.
+function datasDoPeriodo(ate, dias) {
+  const out = [];
+  const base = new Date(ate + 'T12:00:00Z');
+  for (let i = 0; i < dias; i++) out.push(new Date(base.getTime() - i * 86400000).toISOString().slice(0, 10));
+  return out;
+}
+function analisarTempos(ate, dias, courierFilter) {
+  const LIM = Math.round(ACCEPT_DELAY_MS / 1000);
+  const filtro = courierFilter ? courierFilter.trim().toLowerCase() : null;
+  const pedidos = new Map();   // data|nome|num → linha
+  const ents = new Map();      // nome → acumulado
+  const nomes = new Set();
+  let temPosicao = false;
+  const ent = nome => {
+    let e = ents.get(nome);
+    if (!e) {
+      e = { nome, aceite: [], saida: [], entrega: [], retorno: [], total: [],
+        aceiteExcesso: 0, saidaExcesso: 0, aceitesForaDoNormal: 0, saidasForaDoNormal: 0,
+        tempo: { online: 0, comPedido: 0, aguardandoLoja: 0, paradoFora: 0, andandoFora: 0, semGps: 0 } };
+      ents.set(nome, e);
+    }
+    return e;
+  };
+  for (const data of datasDoPeriodo(ate, dias).reverse()) {
+    let logs;
+    try { logs = JSON.parse(fs.readFileSync(path.join(LOGS_DIR, `${data}.json`), 'utf8')); } catch (e) { continue; }
+    const ultimoPos = new Map(); // nome → {lat,lng} do snapshot anterior
+    const snaps = logs.filter(e => e.type === 'snapshot');
+    for (let i = 0; i < snaps.length; i++) {
+      const s = snaps[i];
+      const prox = snaps[i + 1];
+      // dura até o próximo snapshot (máx 3min, pra buraco de servidor fora não virar hora parada)
+      const dt = prox ? Math.min(180, Math.max(0, (new Date(prox.timestamp) - new Date(s.timestamp)) / 1000)) : 60;
+      for (const c of s.couriers || []) {
+        const nome = (c.name || '').trim();
+        if (!nome) continue;
+        nomes.add(nome);
+        if (filtro && nome.toLowerCase() !== filtro) continue;
+        const t = ent(nome).tempo;
+        t.online += dt;
+        const temGps = typeof c.lat === 'number' && typeof c.lng === 'number';
+        if (temGps) temPosicao = true;
+        if ((c.active || 0) > 0) t.comPedido += dt;
+        else if (!temGps) t.semGps += dt;
+        else if (typeof c.d === 'number' && c.d <= STORE_RADIUS_M) t.aguardandoLoja += dt;
+        else {
+          const p = ultimoPos.get(nome);
+          const andou = p ? haversineM(p.lat, p.lng, c.lat, c.lng) > MOVE_THRESHOLD_M : true;
+          if (andou) t.andandoFora += dt; else t.paradoFora += dt;
+        }
+        if (temGps) ultimoPos.set(nome, { lat: c.lat, lng: c.lng });
+      }
+    }
+    for (const e of logs) {
+      if (e.type !== 'order_timing' && e.type !== 'return_timing') continue;
+      const nome = (e.courierName || '').trim();
+      if (!nome) continue;
+      nomes.add(nome);
+      if (filtro && nome.toLowerCase() !== filtro) continue;
+      const num = e.num == null ? '?' : String(e.num);
+      const k = `${data}|${nome}|${num}`;
+      let p = pedidos.get(k);
+      if (!p) { p = { data, nome, num, inicio: null, aceite: null, saida: null, entrega: null, retorno: null }; pedidos.set(k, p); }
+      const ts = new Date(e.timestamp).getTime();
+      if (e.type === 'return_timing') p.retorno = e.secs;
+      else if (e.metric === 'accept') { p.aceite = e.secs; p.inicio = ts - e.secs * 1000; }
+      else if (e.metric === 'depart') { p.saida = e.secs; if (p.inicio == null) p.inicio = ts - e.secs * 1000; }
+      else if (e.metric === 'deliver') { p.entrega = e.secs; if (p.inicio == null) p.inicio = ts - e.secs * 1000; }
+    }
+  }
+  const linhas = [...pedidos.values()].map(p => {
+    const total = (p.entrega != null) ? (p.aceite || 0) + (p.saida || 0) + p.entrega : null;
+    return { ...p, total,
+      aceiteForaDoNormal: p.aceite != null && p.aceite > LIM,
+      saidaForaDoNormal:  p.saida  != null && p.saida  > LIM,
+      inicio: p.inicio ? new Date(p.inicio).toISOString() : null };
+  });
+  for (const p of linhas) {
+    const e = ent(p.nome);
+    if (p.aceite != null) { e.aceite.push(p.aceite); if (p.aceite > LIM) { e.aceitesForaDoNormal++; e.aceiteExcesso += p.aceite - LIM; } }
+    if (p.saida  != null) { e.saida.push(p.saida);   if (p.saida  > LIM) { e.saidasForaDoNormal++;  e.saidaExcesso  += p.saida  - LIM; } }
+    if (p.entrega != null) e.entrega.push(p.entrega);
+    if (p.retorno != null) e.retorno.push(p.retorno);
+    if (p.total != null) e.total.push(p.total);
+  }
+  const resumo = arr => ({ media: avgSecs(arr) == null ? null : Math.round(avgSecs(arr)), pior: maxSecs(arr), n: arr.length });
+  const entregadores = [...ents.values()].map(e => ({
+    nome: e.nome,
+    pedidos: Math.max(e.aceite.length, e.saida.length, e.entrega.length),
+    aceite: resumo(e.aceite), saida: resumo(e.saida), entrega: resumo(e.entrega),
+    retorno: resumo(e.retorno), total: resumo(e.total),
+    aceitesForaDoNormal: e.aceitesForaDoNormal, saidasForaDoNormal: e.saidasForaDoNormal,
+    aceiteExcesso: e.aceiteExcesso, saidaExcesso: e.saidaExcesso,
+    tempo: Object.fromEntries(Object.entries(e.tempo).map(([k, v]) => [k, Math.round(v)])),
+  })).sort((a, b) => b.pedidos - a.pedidos || a.nome.localeCompare(b.nome));
+  linhas.sort((a, b) => (b.inicio || '').localeCompare(a.inicio || ''));
+  return { periodo: { ate, dias }, limiteSegs: LIM, temPosicao, entregadores,
+    pedidos: linhas.slice(0, 3000), couriers: [...nomes].sort() };
+}
+
+app.get('/api/analisador', (req, res) => {
+  if (!hasDataAccess(req)) return res.status(401).json({ ok: false, erro: 'sem acesso' });
+  const ate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : operationalDate();
+  const dias = Math.min(Math.max(parseInt(req.query.days) || 1, 1), 90);
+  try {
+    res.json({ ok: true, ...analisarTempos(ate, dias, (req.query.courier || '').trim() || null) });
+  } catch (e) {
+    console.error('[ANALISADOR]', e.message);
     res.status(500).json({ ok: false, erro: e.message });
   }
 });

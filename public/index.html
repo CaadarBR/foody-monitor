@@ -585,6 +585,7 @@
     <button class="btn-icon" onclick="forceRefresh()" title="Atualizar agora">🔄</button>
     <button class="btn-icon" onclick="openLog()" title="Histórico do turno">📋</button>
     <button class="btn-icon" onclick="openPermanencia()" title="Pontos de Permanência">📍</button>
+    <button class="btn-icon" onclick="openAnalisador()" title="Analisador de tempo de entrega">⏱️</button>
     <button class="btn-icon" onclick="openQuemFez()" title="Quem fez um pedido">🔎</button>
     <button class="btn-icon" id="mapBtn" style="display:none" title="Meu mapa (privado)">🗺️</button>
     <button class="btn-icon" onclick="openSettings()" title="Configurações">⚙️</button>
@@ -735,6 +736,29 @@
     <div class="log-entries" id="permEntries">
       <div class="log-empty">Carregando...</div>
     </div>
+  </div>
+</div>
+
+<!-- ── Analisador de tempo de entrega ── -->
+<div class="modal-overlay" id="anaModal">
+  <div class="modal log-modal" style="max-width:980px;">
+    <div class="log-modal-header">
+      <div class="modal-title" style="margin:0;">⏱️ Analisador de tempo de entrega</div>
+      <button class="btn-icon" onclick="closeAnalisador()">✕</button>
+    </div>
+    <div class="log-controls">
+      <select class="log-date-sel" id="anaDate" onchange="loadAnalisador()"></select>
+      <select class="log-date-sel" id="anaDays" onchange="loadAnalisador()">
+        <option value="1" selected>Só esse dia</option>
+        <option value="7">7 dias até ele</option>
+        <option value="30">30 dias até ele</option>
+      </select>
+      <select class="log-date-sel" id="anaCourier" onchange="loadAnalisador()"><option value="">Todos entregadores</option></select>
+      <button class="log-filter-btn active" id="anaView_ent" onclick="setAnaView('ent')">Por entregador</button>
+      <button class="log-filter-btn" id="anaView_ped" onclick="setAnaView('ped')">Por pedido</button>
+      <button class="btn-icon" onclick="loadAnalisador()" title="Atualizar">🔄</button>
+    </div>
+    <div class="log-entries" id="anaEntries"><div class="log-empty">Carregando...</div></div>
   </div>
 </div>
 
@@ -1316,6 +1340,117 @@ async function loadPermanencia() {
         </div>
       </div>`;
     }).join('');
+}
+
+// ── Analisador de tempo de entrega ──────────────────────────────────────────
+let anaView = 'ent';
+let anaData = null;
+async function openAnalisador() {
+  document.getElementById('anaModal').classList.add('open');
+  const sel = document.getElementById('anaDate');
+  if (!sel.options.length) {
+    try {
+      const d = await fetch('/api/logs', { headers: adminPass ? { 'x-admin-password': adminPass } : {} }).then(r => r.json());
+      for (const dt of (d.dates || [])) {
+        const o = document.createElement('option'); o.value = dt;
+        o.textContent = dt.split('-').reverse().join('/'); sel.appendChild(o);
+      }
+    } catch (e) {}
+  }
+  await loadAnalisador();
+}
+function closeAnalisador() { document.getElementById('anaModal').classList.remove('open'); }
+function setAnaView(v) {
+  anaView = v;
+  document.getElementById('anaView_ent').classList.toggle('active', v === 'ent');
+  document.getElementById('anaView_ped').classList.toggle('active', v === 'ped');
+  renderAnalisador();
+}
+async function loadAnalisador() {
+  const cont = document.getElementById('anaEntries');
+  cont.innerHTML = '<div class="log-empty">Carregando...</div>';
+  const qs = new URLSearchParams({
+    date: document.getElementById('anaDate').value || '',
+    days: document.getElementById('anaDays').value,
+    courier: document.getElementById('anaCourier').value,
+  });
+  try {
+    anaData = await fetch('/api/analisador?' + qs, { headers: adminPass ? { 'x-admin-password': adminPass } : {} }).then(r => r.json());
+  } catch (e) { cont.innerHTML = '<div class="log-empty">Erro ao carregar.</div>'; return; }
+  if (!anaData.ok) { cont.innerHTML = `<div class="log-empty">${anaData.erro || 'Sem acesso.'}</div>`; return; }
+  const sel = document.getElementById('anaCourier');
+  const atual = sel.value;
+  sel.innerHTML = '<option value="">Todos entregadores</option>' +
+    (anaData.couriers || []).map(n => `<option value="${n}">${n}</option>`).join('');
+  sel.value = atual;
+  renderAnalisador();
+}
+function anaFmt(s) {
+  if (s == null) return '–';
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  if (h) return `${h}h${String(m).padStart(2, '0')}`;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+function anaCel(s, lim) {
+  const ruim = lim != null && s != null && s > lim;
+  return `<span style="${ruim ? 'color:#f87171;font-weight:700;' : ''}">${anaFmt(s)}</span>`;
+}
+function renderAnalisador() {
+  const cont = document.getElementById('anaEntries');
+  const d = anaData;
+  if (!d || !d.ok) return;
+  const lim = d.limiteSegs;
+  const th = 'style="text-align:left;padding:4px 6px;font-size:11px;opacity:.7;font-weight:600;"';
+  const td = 'style="padding:4px 6px;font-size:12px;white-space:nowrap;"';
+  if (anaView === 'ped') {
+    if (!d.pedidos.length) { cont.innerHTML = '<div class="log-empty">Nenhum pedido medido no período.</div>'; return; }
+    const hora = iso => iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Maceio' }) : '–';
+    const dia = dt => dt.slice(8, 10) + '/' + dt.slice(5, 7);
+    cont.innerHTML = `
+      <div style="padding:6px 4px;font-size:12px;opacity:.75;">${d.pedidos.length} pedido(s) · em vermelho: aceite ou saída acima de ${Math.round(lim / 60)}min · total = aceite + saída + entrega</div>
+      <div style="overflow-x:auto;"><table style="border-collapse:collapse;width:100%;">
+        <tr><th ${th}>Dia</th><th ${th}>Hora</th><th ${th}>Pedido</th><th ${th}>Entregador</th><th ${th}>Aceite</th><th ${th}>Saída</th><th ${th}>Entrega</th><th ${th}>Total</th><th ${th}>Retorno</th></tr>
+        ${d.pedidos.map(p => `<tr style="border-top:1px solid rgba(148,163,184,.15);">
+          <td ${td}>${dia(p.data)}</td><td ${td}>${hora(p.inicio)}</td><td ${td}>#${p.num}</td><td ${td}>${p.nome}</td>
+          <td ${td}>${anaCel(p.aceite, lim)}</td><td ${td}>${anaCel(p.saida, lim)}</td><td ${td}>${anaFmt(p.entrega)}</td>
+          <td ${td}><b>${anaFmt(p.total)}</b></td><td ${td}>${anaFmt(p.retorno)}</td></tr>`).join('')}
+      </table></div>`;
+    return;
+  }
+  if (!d.entregadores.length) { cont.innerHTML = '<div class="log-empty">Nenhum dado no período.</div>'; return; }
+  const aviso = d.temPosicao ? '' :
+    '<div style="padding:6px 4px;font-size:12px;color:#fbbf24;">A divisão "na pizzaria / parado fora" só existe a partir de 16/12. Antes disso o tempo sem pedido aparece como "sem GPS".</div>';
+  const barra = t => {
+    const partes = [
+      ['comPedido', 'Com pedido', '#3b82f6'], ['aguardandoLoja', 'Aguardando na pizzaria', '#22c55e'],
+      ['andandoFora', 'Andando fora sem pedido', '#a855f7'], ['paradoFora', 'Parado fora sem pedido', '#ef4444'],
+      ['semGps', 'Sem GPS', '#64748b'],
+    ];
+    const tot = t.online || 1;
+    return `<div style="display:flex;height:10px;border-radius:5px;overflow:hidden;margin:6px 0 4px;">` +
+      partes.map(([k, , cor]) => t[k] ? `<div style="width:${(t[k] / tot * 100).toFixed(1)}%;background:${cor};"></div>` : '').join('') +
+      `</div><div style="font-size:11px;display:flex;flex-wrap:wrap;gap:4px 12px;opacity:.9;">` +
+      partes.filter(([k]) => t[k]).map(([k, nome, cor]) =>
+        `<span><span style="color:${cor};">■</span> ${nome}: <b>${anaFmt(t[k])}</b></span>`).join('') + `</div>`;
+  };
+  const bloco = (rot, r, comLim) => `<div style="min-width:92px;">
+      <div style="font-size:10px;opacity:.6;text-transform:uppercase;">${rot}</div>
+      <div style="font-size:14px;">${anaCel(r.media, comLim ? lim : null)}</div>
+      <div style="font-size:10px;opacity:.6;">pior ${anaFmt(r.pior)}</div></div>`;
+  cont.innerHTML = aviso + d.entregadores.map(e => {
+    const fora = [];
+    if (e.aceitesForaDoNormal) fora.push(`${e.aceitesForaDoNormal} aceite(s) acima de ${Math.round(lim / 60)}min (+${anaFmt(e.aceiteExcesso)})`);
+    if (e.saidasForaDoNormal) fora.push(`${e.saidasForaDoNormal} saída(s) acima de ${Math.round(lim / 60)}min (+${anaFmt(e.saidaExcesso)})`);
+    return `<div class="log-entry" style="display:block;">
+      <div style="font-weight:700;">${e.nome} <span style="font-weight:400;opacity:.7;font-size:12px;">· ${e.pedidos} pedido(s) · online ${anaFmt(e.tempo.online)}</span></div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;">
+        ${bloco('Aceite', e.aceite, true)}${bloco('Saída', e.saida, true)}${bloco('Entrega', e.entrega)}${bloco('Total', e.total)}${bloco('Retorno', e.retorno)}
+      </div>
+      ${fora.length ? `<div style="font-size:12px;color:#f87171;margin-top:4px;">${fora.join(' · ')}</div>` : ''}
+      ${barra(e.tempo)}
+    </div>`;
+  }).join('');
 }
 
 async function loadLogDates() {
