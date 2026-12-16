@@ -860,8 +860,9 @@
         <div class="help-box" style="margin-bottom:8px;">
           Por padrão o site abre sem mostrar nenhum dado. Só aparece pra quem estiver
           num IP liberado abaixo, ou pra quem logar como ADM MASTER (botão 🔒 no canto da tela).
+          <br>Pode escrever <b>quem é</b> depois do IP, na mesma linha: <code>181.213.57.150 Caixa</code>. O nome aparece no "Quem conectou".
         </div>
-        <textarea id="allowedIpsInput" placeholder="IPs liberados a ver os dados sem precisar logar, um por linha..." style="min-height:60px;"></textarea>
+        <textarea id="allowedIpsInput" placeholder="Um IP por linha. Pode pôr o nome depois do IP, ex.: 181.213.57.150 Caixa" style="min-height:60px;"></textarea>
       </div>
 
       <div class="form-group">
@@ -2053,7 +2054,9 @@ async function loadAdminExtras() {
   carregarSessoesAdm();
   carregarAparelhosLoja();
 
-  const access = await fetch('/api/admin/access', { headers }).then(r => r.json()).catch(() => null);
+  const access = await fetch('/api/admin/access', { headers }).then(r => r.ok ? r.json() : null).catch(() => null);
+  cfgCarregada = !!access; // sem isso o Salvar não grava (não apaga IPs etc. por cima com campos vazios)
+  if (!access) alert('Não consegui carregar as configurações (login do ADM expirou ou sem internet). Feche, entre de novo como ADM e abra outra vez.');
   if (access) {
     document.getElementById('allowedIpsInput').value   = (access.allowedIps || []).join('\n');
     document.getElementById('pollIntervalInput').value = access.pollIntervalMs || 10000;
@@ -2104,10 +2107,17 @@ async function loadAdminExtras() {
   const data = await fetch('/api/admin/visits', { headers }).then(r => r.json()).catch(() => null);
   const list = document.getElementById('visitsList');
   const items = (data?.visits || []).slice(0, 30);
+  // Nome do IP vem da lista de IPs liberados ("IP Nome" na mesma linha)
+  const nomeIp = {};
+  document.getElementById('allowedIpsInput').value.split('\n').forEach(l => {
+    const [ip, ...resto] = l.trim().split(/[\s#]+/);
+    if (ip && resto.length) nomeIp[ip] = resto.join(' ');
+  });
   list.innerHTML = items.length ? items.map(v => {
-    const time = new Date(v.time).toLocaleString('pt-BR');
+    const time = new Date(v.time).toLocaleString('pt-BR', { timeZone: 'America/Maceio' });
+    const nome = nomeIp[v.ip] ? ` <span style="color:var(--text)">(${String(nomeIp[v.ip]).replace(/[<>&"]/g, '')})</span>` : '';
     return `<div style="padding:4px 0;border-bottom:1px solid var(--border);">
-      ${time} — <b>${v.ip}</b> — ${v.deviceType} ${v.model ? `(${v.model})` : ''} — ${v.os} / ${v.browser}
+      ${time} — <b>${v.ip}</b>${nome} — ${v.deviceType} ${v.model ? `(${v.model})` : ''} — ${v.os} / ${v.browser}
     </div>`;
   }).join('') : '<div>Nenhum acesso registrado ainda.</div>';
 }
@@ -2132,7 +2142,9 @@ document.addEventListener('keydown', (e) => {
   open.forEach(m => m.classList.remove('open'));
 });
 
+let cfgCarregada = false;
 async function saveSettings() {
+  if (!cfgCarregada) { alert('As configurações não carregaram — nada foi salvo. Feche e abra de novo.'); return; }
   const cookie         = document.getElementById('cookieInput').value.trim();
   const mins           = parseInt(document.getElementById('alertMinutes').value) || 15;
   const allowedIps     = document.getElementById('allowedIpsInput').value

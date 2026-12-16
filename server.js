@@ -2361,7 +2361,8 @@ function derrubarSessoesAdmin(manterToken) {
 
 function ipAllowed(req) {
   const ip = (req.ip || '').replace('::ffff:', '');
-  return (config.allowedIps || []).includes(ip);
+  // Cada linha pode ter um nome depois do IP ("181.213.57.150 Caixa"): só o 1º pedaço conta.
+  return (config.allowedIps || []).some(l => String(l).trim().split(/[\s#]+/)[0] === ip);
 }
 
 // Token do link PRIVADO do mapa (só leitura dos dados ao vivo). Vem na query ?k= ou no header.
