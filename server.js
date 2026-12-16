@@ -2314,9 +2314,48 @@ app.get('/api/fila-debug', async (req, res) => {
   } catch (e) { res.json({ error: e.message }); }
 });
 
+// ── Sessões de ADM (16/12/2026) ─────────────────────────────────────────────────
+// Antes o navegador guardava a SENHA e mandava em toda chamada: pra tirar alguém só trocando
+// a senha. Agora o login (senha) gera um TOKEN por aparelho; o navegador guarda só o token.
+// "Derrubar os outros aparelhos" apaga os tokens (menos o seu) sem precisar trocar a senha.
+const ADMIN_SESSIONS_FILE = path.join(LOGS_DIR, 'admin-sessions.json');
+let adminSessions = {}; // token → { criado, ultimo, ip, ua }
+try { adminSessions = JSON.parse(fs.readFileSync(ADMIN_SESSIONS_FILE, 'utf8')) || {}; } catch (e) {}
+let _sessSaveTimer = null;
+function saveAdminSessions(now = false) {
+  const w = () => { try { fs.writeFileSync(ADMIN_SESSIONS_FILE, JSON.stringify(adminSessions)); } catch (e) { console.error('[WRITE-FAIL sessions]', e.message); } };
+  if (now) { clearTimeout(_sessSaveTimer); _sessSaveTimer = null; return w(); }
+  if (!_sessSaveTimer) _sessSaveTimer = setTimeout(() => { _sessSaveTimer = null; w(); }, 30000);
+}
+function adminTokenOf(req) {
+  return String(req.headers['x-admin-token'] || req.query.adminToken || '');
+}
+function criarSessaoAdmin(req) {
+  const token = require('crypto').randomBytes(24).toString('hex');
+  const agora = Date.now();
+  adminSessions[token] = { criado: agora, ultimo: agora, ip: (req.ip || '').replace('::ffff:', ''), ua: String(req.headers['user-agent'] || '').slice(0, 160) };
+  saveAdminSessions(true);
+  return token;
+}
 function isAdmin(req) {
+  const t = adminTokenOf(req);
+  const s = t && adminSessions[t];
+  if (!s) return false;
+  const agora = Date.now();
+  if (agora - s.ultimo > 60000) { s.ultimo = agora; s.ip = (req.ip || '').replace('::ffff:', ''); saveAdminSessions(); }
+  return true;
+}
+// Senha digitada na hora (só a página /relatorio.html usa; ela não guarda sessão).
+function senhaAdminDigitada(req) {
   const pass = req.headers['x-admin-password'] || req.query.adminPassword;
-  return !!config.adminPassword && pass === config.adminPassword;
+  return !!config.adminPassword && !!pass && pass === config.adminPassword;
+}
+function derrubarSessoesAdmin(manterToken) {
+  const antes = Object.keys(adminSessions).length;
+  for (const t of Object.keys(adminSessions)) if (t !== manterToken) delete adminSessions[t];
+  saveAdminSessions(true);
+  for (const c of [...sseClients]) { try { c.res.end(); } catch (e) {} } // painéis reconectam já sem ADM
+  return antes - Object.keys(adminSessions).length;
 }
 
 function ipAllowed(req) {
@@ -2419,20 +2458,46 @@ app.post('/api/admin/verify', (req, res) => {
     // Primeira senha cadastrada vira a senha do ADM MASTER
     config.adminPassword = password;
     saveConfig();
-    return res.json({ ok: true, created: true });
+    return res.json({ ok: true, created: true, token: criarSessaoAdmin(req) });
   }
-  res.json({ ok: config.adminPassword === password });
+  if (config.adminPassword !== password) return res.json({ ok: false });
+  appendLog({ type: 'admin_login', ip: (req.ip || '').replace('::ffff:', '') });
+  res.json({ ok: true, token: criarSessaoAdmin(req) });
+});
+
+// Confere se o token guardado no aparelho ainda vale (o painel chama ao abrir).
+app.get('/api/admin/check', (req, res) => res.json({ ok: isAdmin(req) }));
+
+// Sai só deste aparelho.
+app.post('/api/admin/logout', (req, res) => {
+  const t = adminTokenOf(req);
+  if (t && adminSessions[t]) { delete adminSessions[t]; saveAdminSessions(true); }
+  res.json({ ok: true });
+});
+
+// Lista os aparelhos logados como ADM e derruba todos menos o seu (sem trocar a senha).
+app.get('/api/admin/sessions', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ ok: false });
+  const meu = adminTokenOf(req);
+  res.json({ ok: true, sessoes: Object.entries(adminSessions).map(([t, s]) => ({ ...s, esteAparelho: t === meu })) });
+});
+app.post('/api/admin/logout-others', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ ok: false, erro: 'só ADM' });
+  const n = derrubarSessoesAdmin(adminTokenOf(req));
+  appendLog({ type: 'admin_logout_others', derrubados: n });
+  res.json({ ok: true, derrubados: n });
 });
 
 // Troca a senha do ADM (precisa da senha atual). Como o login é a própria senha guardada no
 // navegador, trocar = derrubar na hora todo aparelho logado com a senha antiga. (16/12/2026)
 app.post('/api/admin/password', (req, res) => {
-  if (!isAdmin(req)) return res.status(401).json({ ok: false, erro: 'senha atual inválida' });
+  if (!isAdmin(req)) return res.status(401).json({ ok: false, erro: 'não está logado como ADM' });
+  if (String((req.body || {}).senhaAtual || '') !== config.adminPassword) return res.status(401).json({ ok: false, erro: 'senha atual errada' });
   const nova = String((req.body || {}).novaSenha || '');
   if (nova.length < 6) return res.status(400).json({ ok: false, erro: 'mínimo 6 caracteres' });
   config.adminPassword = nova;
   saveConfig();
-  for (const c of [...sseClients]) { try { c.res.end(); } catch (e) {} } // força os painéis a reconectar
+  derrubarSessoesAdmin(adminTokenOf(req)); // troca de senha também derruba os outros aparelhos
   appendLog({ type: 'admin_password_changed' });
   console.log('[ADM] senha trocada — aparelhos com a senha antiga perderam o acesso.');
   res.json({ ok: true });
@@ -2881,7 +2946,7 @@ function analisarComportamento(dateArg, days, courierFilter) {
 }
 
 app.get('/api/relatorio', (req, res) => {
-  if (!isAdmin(req)) return res.status(401).json({ ok: false, erro: 'só admin master' });
+  if (!isAdmin(req) && !senhaAdminDigitada(req)) return res.status(401).json({ ok: false, erro: 'só admin master' });
   const date = req.query.date || operationalDate();
   const days = req.query.days ? Math.min(Math.max(parseInt(req.query.days) || 1, 1), 365) : 1;
   const courier = (req.query.courier || '').trim() || null;

@@ -798,11 +798,22 @@
 
     <div id="adminContent" style="display:none;">
       <div class="form-group" style="border:1px solid rgba(239,68,68,.35);border-radius:8px;padding:10px;">
+        <label class="form-label">📱 Aparelhos logados como ADM</label>
+        <div id="sessoesAdm" style="font-size:12px;color:var(--muted);margin-bottom:8px;"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-primary" onclick="derrubarOutrosAdm()">Derrubar todos os outros aparelhos</button>
+          <button class="btn btn-secondary" onclick="sairAdm()">Sair deste aparelho</button>
+        </div>
+        <div class="help-box">Derruba o ADM de todos os outros celulares/PCs na hora, sem trocar a senha. A tela da loja (IP liberado) continua vendo o painel ao vivo.</div>
+      </div>
+
+      <div class="form-group" style="border:1px solid rgba(239,68,68,.35);border-radius:8px;padding:10px;">
         <label class="form-label">🔑 Trocar senha do ADM</label>
-        <input type="password" id="novaSenhaAdm" placeholder="Nova senha (mín. 6 caracteres)">
-        <input type="password" id="novaSenhaAdm2" placeholder="Repita a nova senha" style="margin-top:6px;">
-        <button class="btn btn-primary" style="margin-top:8px;" onclick="trocarSenhaAdm()">Trocar e derrubar os outros aparelhos</button>
-        <div class="help-box">Todo aparelho que estiver logado como ADM com a senha antiga sai na hora. Só este aparelho continua logado.</div>
+        <input type="password" id="senhaAtualAdm" placeholder="Senha atual" autocomplete="current-password">
+        <input type="password" id="novaSenhaAdm" placeholder="Nova senha (mín. 6 caracteres)" style="margin-top:6px;" autocomplete="new-password">
+        <input type="password" id="novaSenhaAdm2" placeholder="Repita a nova senha" style="margin-top:6px;" autocomplete="new-password">
+        <button class="btn btn-secondary" style="margin-top:8px;" onclick="trocarSenhaAdm()">Trocar senha</button>
+        <div class="help-box">Precisa da senha atual. Trocar também derruba os outros aparelhos.</div>
       </div>
       <div class="form-group">
         <label class="form-label">Cookie de sessão</label>
@@ -1248,7 +1259,7 @@ function renderMaxOrdersChip(state) {
 
 async function fetchState() {
   try {
-    const headers = adminPass ? { 'x-admin-password': adminPass } : {};
+    const headers = adminPass ? { 'x-admin-token': adminPass } : {};
     const state = await fetch('/api/state', { headers }).then(r => r.json());
     applyState(state);
   } catch (e) {
@@ -1261,7 +1272,7 @@ let eventSource = null;
 
 function connectStream() {
   if (eventSource) eventSource.close();
-  const url = adminPass ? `/api/stream?adminPassword=${encodeURIComponent(adminPass)}` : '/api/stream';
+  const url = adminPass ? `/api/stream?adminToken=${encodeURIComponent(adminPass)}` : '/api/stream';
   eventSource = new EventSource(url);
   eventSource.onmessage = e => {
     try { applyState(JSON.parse(e.data)); } catch (err) {}
@@ -1315,7 +1326,7 @@ async function buscarQuemFez() {
   if (!num) { out.textContent = 'Digite o número do pedido.'; return; }
   out.textContent = 'Buscando...';
   try {
-    const d = await fetch('/api/quem-fez?pedido=' + num, { headers: adminPass ? { 'x-admin-password': adminPass } : {} }).then(r => r.json());
+    const d = await fetch('/api/quem-fez?pedido=' + num, { headers: adminPass ? { 'x-admin-token': adminPass } : {} }).then(r => r.json());
     if (d.ok) out.innerHTML = `📦 Pedido <b>#${d.pedido}</b> → 🛵 <b>${d.entregador || '—'}</b> <span style="opacity:.6;">(${d.status || ''})</span>`;
     else out.innerHTML = `❌ ${d.erro || 'não encontrado'}`;
   } catch (e) { out.textContent = 'Erro na busca.'; }
@@ -1338,7 +1349,7 @@ async function loadPermanencia() {
   let data;
   try {
     const qs = new URLSearchParams({ tipo, days, courier });
-    data = await fetch('/api/permanencia?' + qs, { headers: adminPass ? { 'x-admin-password': adminPass } : {} }).then(r => r.json());
+    data = await fetch('/api/permanencia?' + qs, { headers: adminPass ? { 'x-admin-token': adminPass } : {} }).then(r => r.json());
   } catch (e) { cont.innerHTML = '<div class="log-empty">Erro ao carregar.</div>'; return; }
 
   // Popula o seletor de entregadores uma vez (preserva a seleção atual)
@@ -1377,7 +1388,7 @@ async function openAnalisador() {
   const sel = document.getElementById('anaDate');
   if (!sel.options.length) {
     try {
-      const d = await fetch('/api/logs', { headers: adminPass ? { 'x-admin-password': adminPass } : {} }).then(r => r.json());
+      const d = await fetch('/api/logs', { headers: adminPass ? { 'x-admin-token': adminPass } : {} }).then(r => r.json());
       for (const dt of (d.dates || [])) {
         const o = document.createElement('option'); o.value = dt;
         o.textContent = dt.split('-').reverse().join('/'); sel.appendChild(o);
@@ -1402,7 +1413,7 @@ async function loadAnalisador() {
     courier: document.getElementById('anaCourier').value,
   });
   try {
-    anaData = await fetch('/api/analisador?' + qs, { headers: adminPass ? { 'x-admin-password': adminPass } : {} }).then(r => r.json());
+    anaData = await fetch('/api/analisador?' + qs, { headers: adminPass ? { 'x-admin-token': adminPass } : {} }).then(r => r.json());
   } catch (e) { cont.innerHTML = '<div class="log-empty">Erro ao carregar.</div>'; return; }
   if (!anaData.ok) { cont.innerHTML = `<div class="log-empty">${anaData.erro || 'Sem acesso.'}</div>`; return; }
   const sel = document.getElementById('anaCourier');
@@ -1482,7 +1493,7 @@ function renderAnalisador() {
 
 async function loadLogDates() {
   try {
-    const data  = await fetch('/api/logs', { headers: adminPass ? { 'x-admin-password': adminPass } : {} }).then(r => r.json());
+    const data  = await fetch('/api/logs', { headers: adminPass ? { 'x-admin-token': adminPass } : {} }).then(r => r.json());
     const dates = data.dates || [];
     const sel   = document.getElementById('logDateSel');
     if (dates.length === 0) {
@@ -1498,7 +1509,7 @@ async function loadLogDates() {
 async function loadLog(date) {
   currentLogDate = date;
   try {
-    const data  = await fetch(`/api/log?date=${date}`, { headers: adminPass ? { 'x-admin-password': adminPass } : {} }).then(r => r.json());
+    const data  = await fetch(`/api/log?date=${date}`, { headers: adminPass ? { 'x-admin-token': adminPass } : {} }).then(r => r.json());
     currentLogs = data.logs || [];
     populateCourierFilter();
     renderLog();
@@ -1644,9 +1655,13 @@ function fmtDateBR(dateStr) {
 }
 
 // ─── Settings / ADM MASTER ────────────────────────────────────────────────────
-let adminPass       = localStorage.getItem('admMasterPass') || '';
+// adminPass guarda o TOKEN da sessão deste aparelho (não a senha). 16/12/2026.
+// A senha antiga guardada (admMasterPass) é apagada: todo aparelho precisa logar de novo.
+localStorage.removeItem('admMasterPass');
+let adminPass       = localStorage.getItem('admToken') || '';
 let isAdminUnlocked = false;
 
+// Login com a senha digitada → recebe o token do aparelho.
 async function verifyAdmin(pass) {
   const r = await fetch('/api/admin/verify', {
     method: 'POST',
@@ -1654,12 +1669,50 @@ async function verifyAdmin(pass) {
     body: JSON.stringify({ password: pass }),
   }).then(r => r.json()).catch(() => ({ ok: false }));
 
-  if (r.ok) {
-    adminPass = pass;
-    localStorage.setItem('admMasterPass', pass);
+  if (r.ok && r.token) {
+    adminPass = r.token;
+    localStorage.setItem('admToken', r.token);
     isAdminUnlocked = true;
   }
-  return r.ok;
+  return !!(r.ok && r.token);
+}
+
+// Confere se o token guardado ainda vale (foi derrubado? perde o ADM).
+async function checkAdminToken() {
+  if (!adminPass) { isAdminUnlocked = false; return false; }
+  const r = await fetch('/api/admin/check', { headers: { 'x-admin-token': adminPass } })
+    .then(r => r.json()).catch(() => null);
+  if (r === null) return isAdminUnlocked; // sem rede: não mexe
+  if (!r.ok) { adminPass = ''; localStorage.removeItem('admToken'); }
+  isAdminUnlocked = !!r.ok;
+  return isAdminUnlocked;
+}
+
+async function sairAdm() {
+  await fetch('/api/admin/logout', { method: 'POST', headers: { 'x-admin-token': adminPass } }).catch(() => {});
+  adminPass = ''; localStorage.removeItem('admToken'); isAdminUnlocked = false;
+  location.reload();
+}
+
+async function derrubarOutrosAdm() {
+  if (!confirm('Derrubar o ADM de TODOS os outros aparelhos? Só este continua logado.')) return;
+  const r = await fetch('/api/admin/logout-others', { method: 'POST', headers: { 'x-admin-token': adminPass } })
+    .then(r => r.json()).catch(() => ({ ok: false }));
+  if (!r.ok) { alert('Não deu: ' + (r.erro || 'erro')); return; }
+  alert(`Pronto: ${r.derrubados} aparelho(s) derrubado(s). Só este continua como ADM.`);
+  carregarSessoesAdm();
+}
+
+async function carregarSessoesAdm() {
+  const box = document.getElementById('sessoesAdm');
+  if (!box) return;
+  const r = await fetch('/api/admin/sessions', { headers: { 'x-admin-token': adminPass } }).then(r => r.json()).catch(() => null);
+  if (!r || !r.ok) { box.textContent = ''; return; }
+  const disp = ua => /iPhone|iPad/i.test(ua) ? 'iPhone' : /Android/i.test(ua) ? 'Android' : /Windows/i.test(ua) ? 'PC Windows' : /Mac/i.test(ua) ? 'Mac' : 'Aparelho';
+  const hora = ms => new Date(ms).toLocaleString('pt-BR', { timeZone: 'America/Maceio', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  box.innerHTML = `<b>${r.sessoes.length} aparelho(s) logado(s) como ADM:</b><br>` + r.sessoes
+    .sort((a, b) => b.ultimo - a.ultimo)
+    .map(s => `${s.esteAparelho ? '👉 <b>este</b> · ' : ''}${disp(s.ua)} · IP ${s.ip} · último uso ${hora(s.ultimo)}`).join('<br>');
 }
 
 async function submitAdminPassword() {
@@ -1710,21 +1763,21 @@ function updateCornerLoginBtn() {
 
 // Troca a senha do ADM: todo aparelho com a senha antiga perde o acesso na hora.
 async function trocarSenhaAdm() {
+  const atual = document.getElementById('senhaAtualAdm').value;
   const a = document.getElementById('novaSenhaAdm').value;
   const b = document.getElementById('novaSenhaAdm2').value;
-  if (a.length < 6) { alert('A senha precisa ter pelo menos 6 caracteres.'); return; }
-  if (a !== b) { alert('As duas senhas não são iguais.'); return; }
+  if (!atual) { alert('Digite a senha atual.'); return; }
+  if (a.length < 6) { alert('A senha nova precisa ter pelo menos 6 caracteres.'); return; }
+  if (a !== b) { alert('As duas senhas novas não são iguais.'); return; }
   const r = await fetch('/api/admin/password', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-admin-password': adminPass },
-    body: JSON.stringify({ novaSenha: a }),
+    headers: { 'Content-Type': 'application/json', 'x-admin-token': adminPass },
+    body: JSON.stringify({ senhaAtual: atual, novaSenha: a }),
   }).then(r => r.json()).catch(() => ({ ok: false }));
   if (!r.ok) { alert('Não deu pra trocar: ' + (r.erro || 'erro')); return; }
-  adminPass = a;
-  localStorage.setItem('admMasterPass', a);
-  document.getElementById('novaSenhaAdm').value = '';
-  document.getElementById('novaSenhaAdm2').value = '';
+  ['senhaAtualAdm', 'novaSenhaAdm', 'novaSenhaAdm2'].forEach(id => document.getElementById(id).value = '');
   alert('Senha trocada. Os outros aparelhos foram desconectados do ADM.');
+  carregarSessoesAdm();
   connectStream();
 }
 
@@ -1737,7 +1790,7 @@ async function ensureMapBtn() {
   if (!isAdminUnlocked) { btn.style.display = 'none'; return; }
   if (!mapLinkCache) {
     try {
-      const a = await fetch('/api/admin/access', { headers: { 'x-admin-password': adminPass } }).then(r => r.json());
+      const a = await fetch('/api/admin/access', { headers: { 'x-admin-token': adminPass } }).then(r => r.json());
       if (a && a.mapLink) mapLinkCache = a.mapLink;
     } catch (e) {}
   }
@@ -1841,7 +1894,7 @@ async function reactivateNow() {
   if (!confirm('Reativar AGORA todos os entregadores da lista pendente?')) return;
   try {
     const r = await fetch('/api/admin/autoshift/reactivate', {
-      method: 'POST', headers: { 'x-admin-password': adminPass },
+      method: 'POST', headers: { 'x-admin-token': adminPass },
     }).then(r => r.json());
     if (r.ok) {
       alert(`Reativados: ${r.reactivated}.` + (r.remaining ? ` Faltaram ${r.remaining} (tenta de novo).` : ''));
@@ -1859,7 +1912,7 @@ async function sendShiftEndTest() {
   out.textContent = 'Enviando…';
   try {
     const r = await fetch('/api/admin/shift-end/test', {
-      method: 'POST', headers: { 'x-admin-password': adminPass, 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'x-admin-token': adminPass, 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: txt }),
     }).then(r => r.json());
     if (r.ok) {
@@ -1887,7 +1940,7 @@ async function sendShiftEndTest() {
 async function salvarWebhooks() {
   const urls = document.getElementById('webhookFimUrls').value.split('\n').map(s => s.trim()).filter(Boolean);
   const r = await fetch('/api/admin/webhooks', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-password': adminPass },
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': adminPass },
     body: JSON.stringify({ fimExpediente: urls }),
   }).then(r => r.json()).catch(() => ({ ok: false }));
   if (!r.ok) { alert('Não deu pra salvar.'); return; }
@@ -1897,7 +1950,7 @@ async function salvarWebhooks() {
 async function testarWebhooks() {
   const box = document.getElementById('webhookTesteRes');
   box.textContent = 'Enviando teste...';
-  const r = await fetch('/api/admin/webhooks/test', { method: 'POST', headers: { 'x-admin-password': adminPass } })
+  const r = await fetch('/api/admin/webhooks/test', { method: 'POST', headers: { 'x-admin-token': adminPass } })
     .then(r => r.json()).catch(() => ({ ok: false }));
   if (!r.ok) { box.textContent = 'Falhou.'; return; }
   if (!r.resultados.length) { box.textContent = 'Nenhuma URL salva.'; return; }
@@ -1905,7 +1958,8 @@ async function testarWebhooks() {
 }
 
 async function loadAdminExtras() {
-  const headers = { 'x-admin-password': adminPass };
+  const headers = { 'x-admin-token': adminPass };
+  carregarSessoesAdm();
 
   const access = await fetch('/api/admin/access', { headers }).then(r => r.json()).catch(() => null);
   if (access) {
@@ -1969,7 +2023,7 @@ async function loadAdminExtras() {
 async function openSettings() {
   document.getElementById('settingsModal').classList.add('open');
   if (!isAdminUnlocked && adminPass) {
-    await verifyAdmin(adminPass);
+    await checkAdminToken();
   }
   await renderSettingsGate();
 }
@@ -2066,7 +2120,7 @@ async function saveSettings() {
     alert('Dica: o master do WhatsApp está ligado, mas nenhum alerta está com “📲 zap” marcado — nada vai pro zap até você marcar algum.');
   }
 
-  const headers = { 'Content-Type': 'application/json', 'x-admin-password': adminPass };
+  const headers = { 'Content-Type': 'application/json', 'x-admin-token': adminPass };
 
   const body = { alertMinutes: mins };
   if (cookie) body.cookie = cookie;
@@ -2506,7 +2560,12 @@ function startTick() {
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
 async function init() {
-  if (adminPass) await verifyAdmin(adminPass).catch(() => {});
+  if (adminPass) await checkAdminToken().catch(() => {});
+  // Derrubado em outro aparelho? A cada 1 min confere e esconde o que é de ADM.
+  setInterval(async () => {
+    if (!isAdminUnlocked) return;
+    if (!(await checkAdminToken())) { updateCornerLoginBtn(); connectStream(); fetchState(); }
+  }, 60000);
   updateCornerLoginBtn();
   await fetchState();
   startTick();
