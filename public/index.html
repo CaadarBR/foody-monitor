@@ -569,6 +569,8 @@
     .log-warn    { background: rgba(245,158,11,0.11); }
     .log-danger  { background: rgba(239,68,68,0.11); }
     .log-empty   { text-align: center; padding: 48px 20px; color: var(--muted); font-size: 13px; }
+    /* Só ADM (decisão 16/12): loja vê só o painel ao vivo */
+    body:not(.is-adm) .adm-only { display: none !important; }
   </style>
 </head>
 <body>
@@ -583,10 +585,10 @@
     <span class="refresh-text" id="serverUptime" style="font-size:11px;color:#475569;"></span>
     <span class="refresh-text" id="refreshText">–</span>
     <button class="btn-icon" onclick="forceRefresh()" title="Atualizar agora">🔄</button>
-    <button class="btn-icon" onclick="openLog()" title="Histórico do turno">📋</button>
-    <button class="btn-icon" onclick="openPermanencia()" title="Pontos de Permanência">📍</button>
-    <button class="btn-icon" id="anaBtn" style="display:none" onclick="openAnalisador()" title="Analisador de tempo de entrega (ADM)">⏱️</button>
-    <button class="btn-icon" onclick="openQuemFez()" title="Quem fez um pedido">🔎</button>
+    <button class="btn-icon adm-only" onclick="openLog()" title="Histórico do turno">📋</button>
+    <button class="btn-icon adm-only" onclick="openPermanencia()" title="Pontos de Permanência">📍</button>
+    <button class="btn-icon adm-only" id="anaBtn" onclick="openAnalisador()" title="Analisador de tempo de entrega (ADM)">⏱️</button>
+    <button class="btn-icon adm-only" onclick="openQuemFez()" title="Quem fez um pedido">🔎</button>
     <button class="btn-icon" id="mapBtn" style="display:none" title="Meu mapa (privado)">🗺️</button>
     <button class="btn-icon" onclick="openSettings()" title="Configurações">⚙️</button>
   </div>
@@ -1120,6 +1122,7 @@ let firstLoad        = true;
 let tickInterval     = null;
 
 // ─── Busca estado do servidor ─────────────────────────────────────────────────
+let semAcesso = false;
 function showRestricted() {
   setStatus('');
   document.getElementById('sessionBanner').style.display       = 'none';
@@ -1142,9 +1145,11 @@ function showRestricted() {
 
 function applyState(state) {
   if (state.restricted) {
+    semAcesso = true;
     showRestricted();
     return;
   }
+  semAcesso = false;
 
   if (!state.configured) {
     setStatus('error');
@@ -1684,8 +1689,7 @@ function updateCornerLoginBtn() {
   const btn = document.getElementById('cornerLoginBtn');
   btn.classList.toggle('unlocked', isAdminUnlocked);
   btn.title = isAdminUnlocked ? 'Logado como ADM MASTER' : 'Login ADM MASTER';
-  const ana = document.getElementById('anaBtn');
-  if (ana) ana.style.display = isAdminUnlocked ? '' : 'none'; // Analisador = só ADM
+  document.body.classList.toggle('is-adm', isAdminUnlocked); // mostra os botões .adm-only
   ensureMapBtn();
 }
 
@@ -2215,7 +2219,7 @@ function alertCardHtml(a) {
       <span class="alert-icon">${icon}</span>
       <div class="alert-body">
         <div class="alert-msg">${a.msg}${(a.lat && a.lng) ? ` <a class="coord-link" href="https://www.google.com/maps?q=${a.lat},${a.lng}" target="_blank" rel="noopener" title="Abrir no Google Maps">${a.lat}, ${a.lng}</a>` : ''}${a.gpsNull ? ` <span class="gps-null" title="GPS não estava vivo (posição pode estar desatualizada)">null</span>` : ''}</div>
-        <div class="alert-time">${fmtAlertTime(a.time)}${nudgeDefault ? ` <button class="alert-nudge" data-name="${(a.courierName || '').replace(/"/g,'&quot;')}" data-default="${nudgeDefault}" onclick="openNudge(this)">⚠️ alertar entregador</button>` : ''}</div>
+        <div class="alert-time">${fmtAlertTime(a.time)}${nudgeDefault ? ` <button class="alert-nudge adm-only" data-name="${(a.courierName || '').replace(/"/g,'&quot;')}" data-default="${nudgeDefault}" onclick="openNudge(this)">⚠️ alertar entregador</button>` : ''}</div>
       </div>
       ${a.stageSince ? alertTimerHtml(a) : ''}
       <button class="btn-dismiss" onclick="dismissAlert(${a.id})">✕</button>
@@ -2329,6 +2333,7 @@ function updateHoldingTimers() {
 }
 
 function renderCouriers() {
+  if (semAcesso) return; // sem acesso: mantém o cadeado (antes o timer redesenhava "nenhum entregador" e piscava)
   const grid   = document.getElementById('couriersGrid');
   const now    = Date.now();
   // Mesmo instante usado no cronômetro do card (disponível sem entrega → desde que ficou online)

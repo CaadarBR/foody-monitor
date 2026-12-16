@@ -2109,6 +2109,7 @@ setInterval(() => {
 }, 20 * 1000);
 
 app.post('/api/alerts/dismiss', (req, res) => {
+  if (!hasDataAccess(req)) return res.status(401).json({ ok: false }); // antes não tinha trava nenhuma
   const { id } = req.body;
   activeAlerts = activeAlerts.filter(a => a.id !== id);
   res.json({ ok: true });
@@ -2132,6 +2133,8 @@ async function sendNudgeMessage(name, message) {
 }
 
 app.post('/api/nudge', async (req, res) => {
+  // Mandar msg pro entregador = só ADM (antes qualquer um na internet conseguia; decisão do John 16/12)
+  if (!isAdmin(req)) return res.status(401).json({ ok: false, error: 'só ADM' });
   const name    = (req.body.name    || '').trim();
   const message = (req.body.message || '').trim();
   if (!name || !message) return res.status(400).json({ ok: false, error: 'Nome e mensagem são obrigatórios.' });
@@ -2226,6 +2229,7 @@ app.post('/api/zones', (req, res) => {
 
 // TEMP probe — ver o ciclo de status dos pedidos ao vivo (pra calibrar os alertas)
 app.get('/api/orders-debug', async (req, res) => {
+  if (!adminOuLinkPrivado(req)) return res.status(401).json({ error: 'sem acesso' });
   try {
     const orders = await foodyFetch('https://app.foodydelivery.com/api/order/listbycourier');
     const byCourier = (orders.ordersByCourier || []).flatMap(co =>
@@ -2242,7 +2246,7 @@ app.get('/config', (req, res) => {
 // TEMP probe — espiar a "fila de entregadores" (company-connections agrega os
 // couriersForDespatching = disponíveis pra receber). Só pra descobrir os campos.
 app.get('/api/fila-debug', async (req, res) => {
-  if (!hasDataAccess(req)) return res.status(401).json({ error: 'sem acesso' });
+  if (!adminOuLinkPrivado(req)) return res.status(401).json({ error: 'sem acesso' });
   try {
     const cc = await foodyFetch('https://app.foodydelivery.com/api/home-data/company-connections');
     const trk = await foodyFetch('https://app.foodydelivery.com/api/home-data/couriers-for-tracking');
@@ -2276,13 +2280,19 @@ function validMapToken(req) {
 
 // Libera os dados do painel só pra IP liberado, ADM MASTER logado, ou quem tem o link privado do mapa.
 // Todo mundo abre o site — o que muda é se os dados aparecem ou não.
+// ACESSO (decisão do John 16/12/2026):
+//   loja (IP liberado, sem senha) → SÓ o painel ao vivo (hasDataAccess)
+//   ADM (senha, de qualquer lugar) e o link privado do mapa do John → todo o resto (adminOuLinkPrivado)
+function adminOuLinkPrivado(req) {
+  return isAdmin(req) || validMapToken(req);
+}
 function hasDataAccess(req) {
   return ipAllowed(req) || isAdmin(req) || validMapToken(req);
 }
 
 // Diagnóstico do espelho no WhatsApp (só booleanos, sem segredo): o que está ligado e últimos envios.
 app.get('/api/wa-status', (req, res) => {
-  if (!hasDataAccess(req)) return res.status(401).json({ error: 'sem acesso' });
+  if (!adminOuLinkPrivado(req)) return res.status(401).json({ error: 'sem acesso' });
   const msgs = mergedAutoMessages();
   const tipos = {};
   for (const [t, m] of Object.entries(msgs)) tipos[t] = { foody: !!m.auto, whatsapp: !!m.whatsapp };
@@ -2304,7 +2314,7 @@ app.get('/api/wa-status', (req, res) => {
 
 // Pedidos em andamento pro MAPA (pino no destino + entregador). Coordenada vem do CardápioWeb.
 app.get('/api/map-orders', (req, res) => {
-  if (!hasDataAccess(req)) return res.status(401).json({ orders: [] });
+  if (!adminOuLinkPrivado(req)) return res.status(401).json({ orders: [] });
   refreshOrderGeo().catch(() => {}); // não espera — completa as coords em segundo plano
   const orders = foodyMapOrders().map(({ o, courier }) => {
     const num = String(orderNumberOf(o));
@@ -2507,7 +2517,7 @@ app.post('/api/track', (req, res) => {
 });
 
 app.get('/api/log', (req, res) => {
-  if (!hasDataAccess(req)) return res.status(401).json({ date: null, logs: [] });
+  if (!adminOuLinkPrivado(req)) return res.status(401).json({ date: null, logs: [] });
   const date = req.query.date || operationalDate();
   // "all" = junta TODOS os dias, em ordem cronológica (pra caçar reincidente no histórico)
   if (date === 'all') {
@@ -2530,7 +2540,7 @@ app.get('/api/log', (req, res) => {
 });
 
 app.get('/api/logs', (req, res) => {
-  if (!hasDataAccess(req)) return res.status(401).json({ dates: [] });
+  if (!adminOuLinkPrivado(req)) return res.status(401).json({ dates: [] });
   try {
     // Só os arquivos de log diário (YYYY-MM-DD.json) — ignora config/visits/state/push-subscriptions
     const dates = fs.readdirSync(LOGS_DIR)
@@ -2547,7 +2557,7 @@ app.get('/api/logs', (req, res) => {
 // com pedido) já gravados nos logs diários, agrupando por proximidade (~55m) pra destacar os
 // locais RECORRENTES. Filtros: ?days= (período) &tipo=livre|pedido|todos &courier=<nome>.
 app.get('/api/permanencia', (req, res) => {
-  if (!hasDataAccess(req)) return res.status(401).json({ spots: [], couriers: [] });
+  if (!adminOuLinkPrivado(req)) return res.status(401).json({ spots: [], couriers: [] });
   const days = Math.min(Math.max(parseInt(req.query.days) || 30, 1), 365);
   const tipo = req.query.tipo || 'todos';
   const courier = (req.query.courier || '').trim().toLowerCase();
@@ -2986,7 +2996,7 @@ function acharPedidoNoHistorico(alvo) {
 // Diagnóstico do armazenamento — por que o histórico não persiste?
 // Testa escrita real em logs/, lista os arquivos e mostra espaço em disco.
 app.get('/api/diag', (req, res) => {
-  if (!hasDataAccess(req)) return res.status(401).json({ error: 'sem acesso' });
+  if (!adminOuLinkPrivado(req)) return res.status(401).json({ error: 'sem acesso' });
   const out = { logsDir: LOGS_DIR };
   try { out.exists = fs.existsSync(LOGS_DIR); out.isDir = out.exists && fs.statSync(LOGS_DIR).isDirectory(); }
   catch (e) { out.statErr = e.message; }
