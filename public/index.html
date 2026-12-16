@@ -585,7 +585,7 @@
     <button class="btn-icon" onclick="forceRefresh()" title="Atualizar agora">🔄</button>
     <button class="btn-icon" onclick="openLog()" title="Histórico do turno">📋</button>
     <button class="btn-icon" onclick="openPermanencia()" title="Pontos de Permanência">📍</button>
-    <button class="btn-icon" onclick="openAnalisador()" title="Analisador de tempo de entrega">⏱️</button>
+    <button class="btn-icon" id="anaBtn" style="display:none" onclick="openAnalisador()" title="Analisador de tempo de entrega (ADM)">⏱️</button>
     <button class="btn-icon" onclick="openQuemFez()" title="Quem fez um pedido">🔎</button>
     <button class="btn-icon" id="mapBtn" style="display:none" title="Meu mapa (privado)">🗺️</button>
     <button class="btn-icon" onclick="openSettings()" title="Configurações">⚙️</button>
@@ -795,6 +795,13 @@
     </div>
 
     <div id="adminContent" style="display:none;">
+      <div class="form-group" style="border:1px solid rgba(239,68,68,.35);border-radius:8px;padding:10px;">
+        <label class="form-label">🔑 Trocar senha do ADM</label>
+        <input type="password" id="novaSenhaAdm" placeholder="Nova senha (mín. 6 caracteres)">
+        <input type="password" id="novaSenhaAdm2" placeholder="Repita a nova senha" style="margin-top:6px;">
+        <button class="btn btn-primary" style="margin-top:8px;" onclick="trocarSenhaAdm()">Trocar e derrubar os outros aparelhos</button>
+        <div class="help-box">Todo aparelho que estiver logado como ADM com a senha antiga sai na hora. Só este aparelho continua logado.</div>
+      </div>
       <div class="form-group">
         <label class="form-label">Cookie de sessão</label>
         <textarea id="cookieInput" placeholder="Cole aqui o valor completo do cookie..."></textarea>
@@ -1677,7 +1684,29 @@ function updateCornerLoginBtn() {
   const btn = document.getElementById('cornerLoginBtn');
   btn.classList.toggle('unlocked', isAdminUnlocked);
   btn.title = isAdminUnlocked ? 'Logado como ADM MASTER' : 'Login ADM MASTER';
+  const ana = document.getElementById('anaBtn');
+  if (ana) ana.style.display = isAdminUnlocked ? '' : 'none'; // Analisador = só ADM
   ensureMapBtn();
+}
+
+// Troca a senha do ADM: todo aparelho com a senha antiga perde o acesso na hora.
+async function trocarSenhaAdm() {
+  const a = document.getElementById('novaSenhaAdm').value;
+  const b = document.getElementById('novaSenhaAdm2').value;
+  if (a.length < 6) { alert('A senha precisa ter pelo menos 6 caracteres.'); return; }
+  if (a !== b) { alert('As duas senhas não são iguais.'); return; }
+  const r = await fetch('/api/admin/password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-admin-password': adminPass },
+    body: JSON.stringify({ novaSenha: a }),
+  }).then(r => r.json()).catch(() => ({ ok: false }));
+  if (!r.ok) { alert('Não deu pra trocar: ' + (r.erro || 'erro')); return; }
+  adminPass = a;
+  localStorage.setItem('admMasterPass', a);
+  document.getElementById('novaSenhaAdm').value = '';
+  document.getElementById('novaSenhaAdm2').value = '';
+  alert('Senha trocada. Os outros aparelhos foram desconectados do ADM.');
+  connectStream();
 }
 
 // Botão do MAPA PRIVADO no topo — só aparece pro John (admin logado). Pega o link secreto

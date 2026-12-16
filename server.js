@@ -2362,6 +2362,20 @@ app.post('/api/admin/verify', (req, res) => {
   res.json({ ok: config.adminPassword === password });
 });
 
+// Troca a senha do ADM (precisa da senha atual). Como o login é a própria senha guardada no
+// navegador, trocar = derrubar na hora todo aparelho logado com a senha antiga. (16/12/2026)
+app.post('/api/admin/password', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ ok: false, erro: 'senha atual inválida' });
+  const nova = String((req.body || {}).novaSenha || '');
+  if (nova.length < 6) return res.status(400).json({ ok: false, erro: 'mínimo 6 caracteres' });
+  config.adminPassword = nova;
+  saveConfig();
+  for (const c of [...sseClients]) { try { c.res.end(); } catch (e) {} } // força os painéis a reconectar
+  appendLog({ type: 'admin_password_changed' });
+  console.log('[ADM] senha trocada — aparelhos com a senha antiga perderam o acesso.');
+  res.json({ ok: true });
+});
+
 app.get('/api/admin/visits', (req, res) => {
   if (!isAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   res.json({ visits });
@@ -2910,7 +2924,7 @@ function analisarTempos(ate, dias, courierFilter) {
 }
 
 app.get('/api/analisador', (req, res) => {
-  if (!hasDataAccess(req)) return res.status(401).json({ ok: false, erro: 'sem acesso' });
+  if (!isAdmin(req)) return res.status(401).json({ ok: false, erro: 'só ADM' }); // restrito ao ADM (John, 16/12)
   const ate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : operationalDate();
   const dias = Math.min(Math.max(parseInt(req.query.days) || 1, 1), 90);
   try {
