@@ -1726,11 +1726,18 @@ function renderLog() {
         ? ` <a class="coord-link" href="https://www.google.com/maps?q=${e.lat},${e.lng}" target="_blank" rel="noopener" title="Abrir no Google Maps">${e.lat}, ${e.lng}</a>`
         : '';
       const nul = e.gpsNull ? ` <span class="gps-null">null</span>` : '';
+      // Quando a etapa começou (o alerta só sai depois do tempo de tolerância) — evita parecer cobrança instantânea
+      let desde = '';
+      if (e.stageSince && ['accept', 'depart', 'willlate'].includes(e.alertType)) {
+        const ini = new Date(e.stageSince);
+        const min = Math.round((new Date(e.timestamp) - ini) / 60000);
+        desde = ` <span style="opacity:.55;font-size:11px;">· ${e.alertType === 'depart' ? 'aceitou' : 'recebeu'} às ${ini.toLocaleTimeString('pt-BR', { timeZone: 'America/Maceio', hour: '2-digit', minute: '2-digit' })} (${min}min antes)</span>`;
+      }
       const ico = e.alertType === 'online' ? '🟢' : e.alertType === 'reconnect' ? '🔄' : e.alertType === 'missing' ? '🚨' : e.alertType === 'dropped' ? '🚨' : e.alertType === 'reassigned' ? '🔁' : e.alertType === 'assigned' ? '✋' : e.alertType === 'stationary' ? '⏸️' : e.alertType === 'idlefree' ? '🅿️' : e.alertType === 'willlate' ? '⏰' : e.alertType === 'zone' ? '📍' : e.alertType === 'cookie' ? '🍪' : e.alertType === 'single' ? '✅' : e.alertType === 'block' ? '⛔' : e.alertType === 'unblock' ? '✅' : (e.alertType === 'accept' || e.alertType === 'depart') ? '⏳' : '⚠️';
       return `
       <div class="log-entry ${e.alertType === 'single' || e.alertType === 'unblock' || e.alertType === 'online' || e.alertType === 'reconnect' ? 'log-success' : 'log-danger'}">
         <span class="log-time">${time}</span><span>${ico}</span>
-        <span>${e.msg}${loc}${nul}</span>
+        <span>${e.msg}${loc}${nul}${desde}</span>
       </div>`;
     }
 
