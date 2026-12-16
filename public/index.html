@@ -520,6 +520,11 @@
     #settingsModal input[type="time"] { width: 140px; }
     #settingsModal .btn { font-size: 13px; padding: 9px 14px; }
     #settingsModal .help-box code { background: rgba(255,255,255,.08); padding: 1px 4px; border-radius: 4px; font-size: 11px; }
+    .dias-chips { display: flex; gap: 6px; margin-bottom: 4px; }
+    .dias-chips label { flex: 1; position: relative; cursor: pointer; }
+    .dias-chips input { position: absolute; opacity: 0; pointer-events: none; }
+    .dias-chips span { display: block; text-align: center; padding: 7px 0; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--bg); transition: all .15s; }
+    .dias-chips input:checked + span { background: var(--brand); border-color: var(--brand); color: #fff; }
     .cfg-inline { display: flex; gap: 10px; }
     .cfg-inline .form-group { flex: 1; margin-bottom: 0; }
 
@@ -910,21 +915,21 @@
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
           <input type="checkbox" id="whatsappNotifyEnabled"><span><b>Ligar o espelho no WhatsApp</b> — sem isso, nenhum alerta vai pro zap (mesmo marcando “📲 zap” embaixo)</span>
         </label>
-        <div id="waDays" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:13px;margin-bottom:8px;">
-          <span>Só nestes dias <span style="opacity:.7">(nenhum marcado = todo dia)</span>:</span>
-          <label><input type="checkbox" data-dow="0"> Dom</label>
-          <label><input type="checkbox" data-dow="1"> Seg</label>
-          <label><input type="checkbox" data-dow="2"> Ter</label>
-          <label><input type="checkbox" data-dow="3"> Qua</label>
-          <label><input type="checkbox" data-dow="4"> Qui</label>
-          <label><input type="checkbox" data-dow="5"> Sex</label>
-          <label><input type="checkbox" data-dow="6"> Sáb</label>
+        <div style="font-size:13px;margin:4px 0 6px;">Só nestes dias <span style="opacity:.7">(nenhum marcado = todo dia)</span>:</div>
+        <div id="waDays" class="dias-chips">
+          <label><input type="checkbox" data-dow="0"><span>Dom</span></label>
+          <label><input type="checkbox" data-dow="1"><span>Seg</span></label>
+          <label><input type="checkbox" data-dow="2"><span>Ter</span></label>
+          <label><input type="checkbox" data-dow="3"><span>Qua</span></label>
+          <label><input type="checkbox" data-dow="4"><span>Qui</span></label>
+          <label><input type="checkbox" data-dow="5"><span>Sex</span></label>
+          <label><input type="checkbox" data-dow="6"><span>Sáb</span></label>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:8px;">
-          <span>Máx. de zaps por entregador no turno:</span>
+        <div style="display:flex;gap:10px;align-items:center;font-size:13px;margin:10px 0 8px;">
+          <span style="white-space:nowrap;">Máx. de zaps por entregador no turno:</span>
           <input type="number" id="waMaxPorTurno" min="0" max="50" style="width:70px;" class="form-input">
-          <span style="opacity:.7">(0 = sem limite · sempre no máx. 1 zap por pedido)</span>
         </div>
+        <div style="font-size:12px;opacity:.7;margin-bottom:8px;">0 = sem limite · sempre no máx. 1 zap por pedido</div>
         <div class="help-box" style="margin-bottom:8px;">
           Com o master ligado, cada mensagem marcada com <b>“📲 zap”</b> (abaixo e no “vai atrasar”) também é
           enviada no <b>WhatsApp</b> do entregador. O número vem <b>sempre do cadastro do app Entregas</b>
