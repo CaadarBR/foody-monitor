@@ -127,7 +127,14 @@ function loadConfig() {
       if (saved.willLate && typeof saved.willLate === 'object') config.willLate = { ...config.willLate, ...saved.willLate };
       if (Array.isArray(saved.zones)) config.zones = saved.zones;
       if (saved.mapToken) config.mapToken = saved.mapToken;
+      if (saved.webhooks && typeof saved.webhooks === 'object') config.webhooks = saved.webhooks;
     } catch (e) {}
+  }
+  // Webhooks (ex.: "expediente encerrado" pra outras aplicações). Chave secreta gerada 1x.
+  if (!config.webhooks) config.webhooks = { fimExpediente: [], secret: '' };
+  if (!config.webhooks.secret) {
+    try { config.webhooks.secret = require('crypto').randomBytes(16).toString('hex'); } catch (e) { config.webhooks.secret = 'w' + Date.now().toString(36); }
+    saveConfig();
   }
   // Link privado do mapa: gera um token aleatório 1x (persiste). Só o John tem o link.
   if (!config.mapToken) {
@@ -1773,6 +1780,50 @@ function agendarDiariasEntregas(opDate) {
   }, DIARIAS_DELAY_MIN * 60 * 1000);
 }
 
+// ── WEBHOOK "Expediente encerrado" (John 16/12/2026) ──────────────────────────
+// Ponto de referência pra OUTRAS aplicações (n8n etc.): no instante REAL do encerramento,
+// faz POST JSON em cada URL cadastrada na tela ADM, com header x-webhook-secret pra validar.
+// 1x por turno (mesmo gatilho do alerta). Cada envio vira log 'webhook_fim_expediente'.
+function payloadFimExpediente(opDate, teste = false) {
+  const agora = new Date();
+  return {
+    evento: 'expediente_encerrado',
+    teste,
+    dataTurno: opDate,
+    horario: agora.toISOString(),
+    horarioMaceio: agora.toLocaleString('pt-BR', { timeZone: 'America/Maceio' }),
+    entregadoresDoTurno: shiftEndRecipients().map(n => String(n).trim()),
+    origem: 'monitor.varandaspizzaria.com',
+  };
+}
+async function enviarWebhooksFimExpediente(payload) {
+  const urls = ((config.webhooks || {}).fimExpediente || []).filter(u => /^https?:\/\//i.test(u));
+  const resultados = [];
+  for (const url of urls) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 10000);
+    try {
+      const r = await fetch(url, {
+        method: 'POST', signal: ctrl.signal,
+        headers: { 'Content-Type': 'application/json', 'x-webhook-secret': (config.webhooks || {}).secret || '' },
+        body: JSON.stringify(payload),
+      });
+      resultados.push({ url, status: r.status, ok: r.ok });
+    } catch (e) {
+      resultados.push({ url, status: 0, ok: false, erro: e.name === 'AbortError' ? 'timeout 10s' : e.message });
+    } finally { clearTimeout(t); }
+  }
+  appendLog({ type: 'webhook_fim_expediente', teste: !!payload.teste, dataTurno: payload.dataTurno, resultados });
+  return resultados;
+}
+let webhookFimDate = null;
+function dispararWebhooksFimExpediente(opDate) {
+  if (webhookFimDate === opDate) return;
+  webhookFimDate = opDate;
+  if (!((config.webhooks || {}).fimExpediente || []).length) return;
+  enviarWebhooksFimExpediente(payloadFimExpediente(opDate)).catch(e => console.error('[WEBHOOK]', e.message));
+}
+
 // Manda a mensagem única de "fim de expediente" pros entregadores do turno. 1x por turno no
 // automático. force=true ignora o toggle (usado pelo botão "enviar agora / teste"). Dedup por nome.
 function sendShiftEndMessages(force = false, overrideText = null) {
@@ -1929,6 +1980,7 @@ async function doPoll() {
         const semCfg = config.shiftEndMessage || {};
         addAlert('shiftEnd', 'Expediente encerrado — sem pedidos pendentes.', null, {}, { push: semCfg.notifyOwner !== false });
         agendarDiariasEntregas(currentOpDate);
+        dispararWebhooksFimExpediente(currentOpDate);
       }
       // Mensagem de fim de expediente pros entregadores do turno (antes de qualquer desconexão do auto-shift).
       if ((config.shiftEndMessage || {}).enabled && shiftEndMsgSentDate !== currentOpDate) {
@@ -2386,6 +2438,21 @@ app.post('/api/admin/password', (req, res) => {
   res.json({ ok: true });
 });
 
+// Webhooks do "Expediente encerrado": salva a lista de URLs (1 por linha na tela) e testa.
+app.post('/api/admin/webhooks', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ ok: false, erro: 'só ADM' });
+  const lista = Array.isArray((req.body || {}).fimExpediente) ? req.body.fimExpediente : [];
+  const urls = [...new Set(lista.map(u => String(u || '').trim()).filter(u => /^https?:\/\/\S+$/i.test(u)))].slice(0, 20);
+  config.webhooks = { ...(config.webhooks || {}), fimExpediente: urls };
+  saveConfig();
+  res.json({ ok: true, fimExpediente: urls });
+});
+app.post('/api/admin/webhooks/test', async (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ ok: false, erro: 'só ADM' });
+  const resultados = await enviarWebhooksFimExpediente(payloadFimExpediente(operationalDate(), true));
+  res.json({ ok: true, resultados });
+});
+
 app.get('/api/admin/visits', (req, res) => {
   if (!isAdmin(req)) return res.status(401).json({ error: 'unauthorized' });
   res.json({ visits });
@@ -2403,6 +2470,7 @@ app.get('/api/admin/access', (req, res) => {
     whatsappNotify: config.whatsappNotify || { enabled: false },
     willLate:       config.willLate || { enabled: true, whatsapp: false, notAcceptedMin: 5, slaLeftMin: 10, text: '' },
     mapLink:        config.mapToken ? ('/m/' + config.mapToken) : null,  // link PRIVADO do mapa (só John)
+    webhooks:       { fimExpediente: (config.webhooks || {}).fimExpediente || [], secret: (config.webhooks || {}).secret || '' },
     autoShiftPending: {
       phase:        autoShiftState.phase,
       count:        (autoShiftState.list || []).length,

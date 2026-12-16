@@ -1010,6 +1010,21 @@
       </div>
 
       <div class="form-group">
+        <label class="form-label">🔗 Webhook "Expediente encerrado" (outras aplicações)</label>
+        <textarea id="webhookFimUrls" placeholder="Uma URL por linha (ex.: webhook do n8n)" style="min-height:60px;"></textarea>
+        <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+          <button class="btn btn-secondary" onclick="salvarWebhooks()">Salvar URLs</button>
+          <button class="btn btn-secondary" onclick="testarWebhooks()">Enviar teste</button>
+        </div>
+        <div class="help-box">
+          No momento REAL em que o expediente encerra (o mesmo do aviso 🌙), o monitor manda um <b>POST JSON</b>
+          pra cada URL, 1x por turno: <code>evento, teste, dataTurno, horario, horarioMaceio, entregadoresDoTurno</code>.
+          Pra validar, confira o header <code>x-webhook-secret</code> = <b><span id="webhookSecret">–</span></b>.
+          <div id="webhookTesteRes" style="margin-top:4px;"></div>
+        </div>
+      </div>
+
+      <div class="form-group">
         <label class="form-label">👥 Quem conectou (últimas 30)</label>
         <div id="visitsList" style="max-height:180px;overflow-y:auto;font-size:12px;color:var(--muted);"></div>
       </div>
@@ -1869,6 +1884,26 @@ async function sendShiftEndTest() {
   } catch (e) { out.textContent = 'Erro: ' + e.message; out.style.color = 'var(--danger, #ef4444)'; }
 }
 
+async function salvarWebhooks() {
+  const urls = document.getElementById('webhookFimUrls').value.split('\n').map(s => s.trim()).filter(Boolean);
+  const r = await fetch('/api/admin/webhooks', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-password': adminPass },
+    body: JSON.stringify({ fimExpediente: urls }),
+  }).then(r => r.json()).catch(() => ({ ok: false }));
+  if (!r.ok) { alert('Não deu pra salvar.'); return; }
+  document.getElementById('webhookFimUrls').value = r.fimExpediente.join('\n');
+  alert(`Salvo: ${r.fimExpediente.length} URL(s).` + (r.fimExpediente.length < urls.length ? ' Linhas que não começam com http(s):// foram ignoradas.' : ''));
+}
+async function testarWebhooks() {
+  const box = document.getElementById('webhookTesteRes');
+  box.textContent = 'Enviando teste...';
+  const r = await fetch('/api/admin/webhooks/test', { method: 'POST', headers: { 'x-admin-password': adminPass } })
+    .then(r => r.json()).catch(() => ({ ok: false }));
+  if (!r.ok) { box.textContent = 'Falhou.'; return; }
+  if (!r.resultados.length) { box.textContent = 'Nenhuma URL salva.'; return; }
+  box.innerHTML = r.resultados.map(x => `${x.ok ? '✅' : '❌'} ${x.url} → ${x.status || x.erro}`).join('<br>');
+}
+
 async function loadAdminExtras() {
   const headers = { 'x-admin-password': adminPass };
 
@@ -1892,6 +1927,9 @@ async function loadAdminExtras() {
     document.getElementById('shiftEndMsgEnabled').checked     = !!sem.enabled;
     document.getElementById('shiftEndMsgNotifyOwner').checked = sem.notifyOwner !== false;
     if (sem.text) document.getElementById('shiftEndMsgText').value = sem.text;
+    const wh = access.webhooks || {};
+    document.getElementById('webhookFimUrls').value = (wh.fimExpediente || []).join('\n');
+    document.getElementById('webhookSecret').textContent = wh.secret || '–';
     const wl = access.willLate || {};
     document.getElementById('willLateEnabled').checked   = wl.enabled !== false;
     document.getElementById('willLateNotAccepted').value = wl.notAcceptedMin || 5;
