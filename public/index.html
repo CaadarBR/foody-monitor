@@ -520,6 +520,26 @@
     #settingsModal input[type="time"] { width: 140px; }
     #settingsModal .btn { font-size: 13px; padding: 9px 14px; }
     #settingsModal .help-box code { background: rgba(255,255,255,.08); padding: 1px 4px; border-radius: 4px; font-size: 11px; }
+    /* ── Pontos de permanência (16/12/2026) ── */
+    .perm-controls { display: flex; gap: 8px; flex-wrap: nowrap; align-items: center; }
+    .perm-controls select { flex: 1; min-width: 0; }
+    .perm-resumo { padding: 4px 2px 10px; font-size: 12px; color: var(--muted); }
+    .perm-resumo b { color: var(--text); }
+    .perm-card { display: flex; align-items: flex-start; gap: 12px; padding: 12px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255,255,255,0.03); }
+    .perm-rank { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; background: var(--bg); border: 1px solid var(--border); color: var(--muted); }
+    .perm-main { flex: 1; min-width: 0; }
+    .perm-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .perm-count { font-size: 17px; font-weight: 800; }
+    .perm-tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+    .perm-livre { background: rgba(134,239,172,.12); color: #86efac; }
+    .perm-pedido { background: rgba(251,191,36,.12); color: #fbbf24; }
+    .perm-periodo { margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .perm-bar { height: 4px; border-radius: 4px; background: var(--bg); margin: 8px 0; overflow: hidden; }
+    .perm-bar span { display: block; height: 100%; background: var(--brand); border-radius: 4px; }
+    .perm-ents { display: flex; flex-wrap: wrap; gap: 4px; }
+    .perm-chip { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); white-space: nowrap; }
+    .perm-mapa { flex: 0 0 auto; align-self: center; font-size: 12px; font-weight: 600; padding: 7px 10px; border-radius: 8px; background: var(--border); color: var(--text); text-decoration: none; white-space: nowrap; }
+    .perm-mapa:hover { background: var(--brand); }
     .dias-chips { display: flex; gap: 6px; margin-bottom: 4px; }
     .dias-chips label { flex: 1; position: relative; cursor: pointer; }
     .dias-chips input { position: absolute; opacity: 0; pointer-events: none; }
@@ -752,7 +772,7 @@
       <div class="modal-title" style="margin:0;">📍 Pontos de Permanência</div>
       <button class="btn-icon" onclick="closePermanencia()">✕</button>
     </div>
-    <div class="log-controls">
+    <div class="log-controls perm-controls">
       <select class="log-date-sel" id="permTipo" onchange="loadPermanencia()">
         <option value="todos">Livre + Com pedido</option>
         <option value="livre">🅿️ Só livre (sem entrega)</option>
@@ -1423,19 +1443,28 @@ async function loadPermanencia() {
   if (!spots.length) { cont.innerHTML = '<div class="log-empty">Nenhum ponto de permanência no período/filtro.</div>'; return; }
   const totalParadas = spots.reduce((s, p) => s + p.count, 0);
   const fmt = iso => { try { return new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); } catch { return '—'; } };
+  const esc = s => String(s).replace(/[<>&"]/g, '');
+  const maxCount = Math.max(...spots.map(p => p.count));
   cont.innerHTML =
-    `<div style="padding:8px 4px;font-size:12px;opacity:.75;">📍 ${spots.length} local(is) · ${totalParadas} parada(s) · ordenado pelos mais recorrentes</div>` +
+    `<div class="perm-resumo"><b>${spots.length}</b> local(is) · <b>${totalParadas}</b> parada(s) · mais repetidos primeiro</div>` +
     spots.map((p, i) => {
-      const ents = p.entregadores.slice(0, 6).map(e => `${e.nome} (${e.vezes})`).join(', ') + (p.entregadores.length > 6 ? '…' : '');
+      const ents = p.entregadores.slice(0, 8).map(e => `<span class="perm-chip">${esc(e.nome)} <b>${e.vezes}x</b></span>`).join('') +
+        (p.entregadores.length > 8 ? `<span class="perm-chip">+${p.entregadores.length - 8}</span>` : '');
+      const periodo = fmt(p.primeiro) === fmt(p.ultimo) ? fmt(p.primeiro) : `${fmt(p.primeiro)} a ${fmt(p.ultimo)}`;
       return `
-      <div class="log-entry log-danger">
-        <div style="flex:1;">
-          <div style="font-weight:700;">#${i + 1} · ${p.count}x parada(s)
-            &nbsp; <span style="color:#86efac;">🅿️ ${p.livre} livre</span> · <span style="color:#fbbf24;">⏸️ ${p.pedido} c/ pedido</span></div>
-          <div style="font-size:12px;opacity:.85;margin-top:2px;">👥 ${ents}</div>
-          <div style="font-size:11px;opacity:.6;margin-top:2px;">entre ${fmt(p.primeiro)} e ${fmt(p.ultimo)} ·
-            <a class="coord-link" href="https://www.google.com/maps?q=${p.lat},${p.lng}" target="_blank" rel="noopener">📍 abrir no mapa (${p.lat}, ${p.lng})</a></div>
+      <div class="perm-card">
+        <div class="perm-rank">#${i + 1}</div>
+        <div class="perm-main">
+          <div class="perm-top">
+            <span class="perm-count">${p.count}x</span>
+            <span class="perm-tag perm-livre">🅿️ ${p.livre} livre</span>
+            <span class="perm-tag perm-pedido">⏸️ ${p.pedido} com pedido</span>
+            <span class="perm-periodo">${periodo}</span>
+          </div>
+          <div class="perm-bar"><span style="width:${Math.round(p.count / maxCount * 100)}%"></span></div>
+          <div class="perm-ents">${ents}</div>
         </div>
+        <a class="perm-mapa" href="https://www.google.com/maps?q=${p.lat},${p.lng}" target="_blank" rel="noopener" title="${p.lat}, ${p.lng}">📍 Mapa</a>
       </div>`;
     }).join('');
 }
