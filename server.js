@@ -1519,7 +1519,13 @@ async function blockCourier(name, minutes) {
 }
 
 // Reativa quem já cumpriu o tempo de block (toggle de volta só se estiver 'inactive').
+let unblockBusy = false; // mesma trava do auto-shift: 2 rodadas juntas = toggle cego em dobro
 async function processBlockUnblocks() {
+  if (unblockBusy) return;
+  unblockBusy = true;
+  try { await processBlockUnblocksInner(); } finally { unblockBusy = false; }
+}
+async function processBlockUnblocksInner() {
   const now = Date.now();
   const due = [...blockedCouriers].filter(([, b]) => now >= b.unblockAt);
   if (!due.length) return;
@@ -1667,7 +1673,13 @@ function computeReactivateTs(reactivateAt) {
 }
 
 // Encerrou o expediente → desliga todos os que estão 'connected' e guarda a lista.
+let autoShiftOffBusy = false; // reentrada: o await do list abria brecha pra 2 rodadas
 async function autoShiftDisconnectAll() {
+  if (autoShiftOffBusy) return;
+  autoShiftOffBusy = true;
+  try { await autoShiftDisconnectAllInner(); } finally { autoShiftOffBusy = false; }
+}
+async function autoShiftDisconnectAllInner() {
   if (autoShiftState.phase === 'off') return;                 // já desliguei neste turno
   if (autoShiftState.disconnectedOpDate === currentOpDate) return; // trava por turno
   let arr;
@@ -1738,13 +1750,20 @@ async function autoShiftReactivate() {
 
 // Roda a cada poll: mantém off na madrugada e reativa quando dá a hora. A reativação sempre
 // honra a lista pendente; o enforce-off só age se a função estiver ligada.
+// Trava de reentrada: o poll chama isto sem await a cada 1–10s; reativar 11 leva ~9s.
+// Sem a trava, duas rodadas rodavam juntas e o toggle CEGO ligava e desligava o mesmo
+// entregador (17/12: Luann e outros ficaram OFF depois das 17:00 sem conseguir entrar).
+let autoShiftBusy = false;
 async function processAutoShift() {
-  if (autoShiftState.phase !== 'off') return;
-  if (Date.now() >= autoShiftState.reactivateTs) {
-    await autoShiftReactivate();
-  } else if ((config.autoShift || {}).enabled) {
-    await autoShiftEnforceOff();
-  }
+  if (autoShiftState.phase !== 'off' || autoShiftBusy) return;
+  autoShiftBusy = true;
+  try {
+    if (Date.now() >= autoShiftState.reactivateTs) {
+      await autoShiftReactivate();
+    } else if ((config.autoShift || {}).enabled) {
+      await autoShiftEnforceOff();
+    }
+  } finally { autoShiftBusy = false; }
 }
 
 // Quem deve receber a mensagem de fim de expediente = todo entregador que trabalhou neste
