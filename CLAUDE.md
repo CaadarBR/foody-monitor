@@ -33,6 +33,33 @@ Existem DOIS sistemas que falam com o **mesmo Foody** (mesma conta/sessão) e **
 - ⚠️ Status "Em preparação" do CardápioWeb NÃO prova que o pedido não está pronto (alguém pode voltar o status
   depois do Pronto; o Foody não recebe a volta). Quem diz se está pronto é o **Foody**. (Caso #2 de 02/12, regra revertida.)
 
+# 🎯 Por que existe a cobrança e a análise (contexto do John, 22/12/2026)
+
+**O problema:** quando o John não está na loja, os entregadores relaxam e os pedidos atrasam
+(tem pedido de 40, 50, 60, 70 min). Ninguém olha. O John não quer ter que olhar, nem a
+atendente. **O monitor é quem olha.** Os entregadores não gostam de ser cobrados, mas vão
+ser cobrados no WhatsApp.
+
+**REGRA DE OURO DA COBRANÇA: nunca cobrar errado, nunca cobrar injusto.** Na dúvida, NÃO cobra.
+- Esperar na loja pra juntar mais pedido é **permitido** (5 min, até 10 min, tudo bem).
+- O que não pode é **dar a hora de sair e não sair**. Ex.: está com 2 pedidos, o prazo está
+  chegando e ele continua parado na pizzaria. Aí cobra.
+- Por isso o zap sai só quando **faltam ≤10 min pro prazo** (`willLate`) **e** ele está
+  **na loja** há ≥5 min. O cronômetro conta só com ele DENTRO do raio da loja (quem aceita
+  voltando de outra entrega não conta). O "Demora pra sair" de 5 min fixos saiu do zap
+  (migração 22/12), porque mandava zap com o prazo ainda folgado.
+- Novas formas de cobrar vão surgir com o tempo. Toda cobrança nova precisa provar com o log
+  que só pega caso certo, antes de ligar no zap.
+
+**ANÁLISE (só relatório, não cobra; começando 22/12, o John vai passar mais regras):**
+- **Tempo de retorno:** terminou a última entrega → voltou pra loja. Referência do John:
+  perto ~5 min, meio do caminho ~10 min, bem longe (tipo Antares) até ~15 min. Mais de 10 min
+  já é estranho, mas depende da distância. Medir de forma realista (distância × velocidade).
+- **Velocidade de entrega:** tem entregador que entrega mais devagar. Medir a velocidade de cada um.
+- **Rota com vários pedidos:** tempo até a 1ª, 2ª e 3ª entrega. A ordem certa é pelo **prazo**
+  (o mais apertado primeiro), **exceto** quando esse é bem longe: aí entrega primeiro os perto
+  (ex.: dois a 1–2 km e um lá pro aeroporto → os perto primeiro). Avaliar se a ordem foi sensata.
+
 # 💡 Ideias pendentes (não construídas)
 
 - **Agrupar por localização quando sai com 1** — quando o entregador sai com só 1 pedido,

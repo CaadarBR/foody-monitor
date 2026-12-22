@@ -165,6 +165,16 @@ function loadConfig() {
     };
     saveConfig();
   }
+  // Regra do John 22/12/2026: só cobra no zap quando o PRAZO está perto (≤10min) e ele está
+  // parado na loja (≥5min). Esperar 5–10 min juntando pedido é permitido. O "Demora pra sair"
+  // (5min fixos, sem olhar prazo) mandava 29 de 54 zaps com prazo folgado → sai do zap.
+  if (!(config.whatsappNotify || {}).migrouZapSoPrazo) {
+    config.autoMessages = config.autoMessages || {};
+    config.autoMessages.depart = { ...(config.autoMessages.depart || {}), whatsapp: false };
+    config.willLate = { ...(config.willLate || {}), whatsapp: true };
+    config.whatsappNotify = { ...(config.whatsappNotify || {}), migrouZapSoPrazo: true };
+    saveConfig();
+  }
 }
 
 // Junta os padrões fixos (label/ícone/texto) com o que o ADM salvou (texto + auto).
@@ -225,6 +235,7 @@ function maybeAutoMessage(type, courierName, vars = {}) {
 // no mesmo segundo, o Pedrinho 3 em 13/12 — e cada um gastava 1 do limite do turno).
 // Espera 15s agrupando por entregador+tipo e manda "Pedidos #37, #40 precisam sair...".
 const WA_BATCH_MS = 15000;
+const WILLLATE_ZAP_TEXT = 'Pedido {PEDIDO} está perto do prazo de entrega e precisa sair agora';
 const _waBatch = new Map();
 function queueCourierWhatsApp(courierName, rawText, type, vars = {}) {
   const k = String(courierName).trim().toLowerCase() + '|' + type;
@@ -236,7 +247,7 @@ function queueCourierWhatsApp(courierName, rawText, type, vars = {}) {
       _waBatch.delete(k);
       const ped = b.pedidos.join(',');
       let text = fillMsgVars(b.rawText, { ...b.vars, pedido: ped });
-      if (b.pedidos.length > 1) text = text.replace(/\bPedido\b/, 'Pedidos').replace(/\bprecisa\b/, 'precisam');
+      if (b.pedidos.length > 1) text = text.replace(/\bPedido\b/, 'Pedidos').replace(/\bprecisa\b/, 'precisam').replace(/\bestá(?=\s)/, 'estão');
       notifyCourierWhatsApp(b.courierName, text, b.type, ped || undefined);
     }, WA_BATCH_MS);
   }
@@ -1199,7 +1210,8 @@ function trackOrderStages(ordersByCourierList) {
           sendNudgeMessage(courier, txt)
             .then(() => appendLog({ type: 'auto_willlate', courierName: courier, num: prev.num }))
             .catch(e => console.error('[WILLLATE]', e.message));
-          if (wl.whatsapp) notifyCourierWhatsApp(courier, txt, 'willlate', prev.num);
+          // Zap: texto próprio, neutro e sem emoji; junta os pedidos da mesma saída (15s).
+          if (wl.whatsapp) queueCourierWhatsApp(courier, wl.whatsappText || WILLLATE_ZAP_TEXT, 'willlate', { pedido: prev.num });
           console.log(`[WILLLATE] ${courier} #${prev.num} (${o.status}) — ${quando}`);
         }
       }
@@ -2722,6 +2734,7 @@ app.post('/api/admin/access', (req, res) => {
         ? [...new Set(req.body.whatsappNotify.extraDates.map(String).filter(s => /^\d{4}-\d{2}-\d{2}$/.test(s)))].sort().slice(0, 60)
         : ((config.whatsappNotify || {}).extraDates || []),
       migrouSexFeriados: true,
+      migrouZapSoPrazo: true, // migrações 1x já feitas: salvar a tela não pode refazê-las
     };
   }
   if (req.body.willLate && typeof req.body.willLate === 'object') {
