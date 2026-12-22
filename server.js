@@ -1089,6 +1089,13 @@ function courierDepartedStore(name) {
 //   depart → tempo aceite→saída = accepted → saiu da loja (status onGoing OU GPS fora do raio)
 // Grava em order_timing nos logs do dia; idempotente (1x cada marco por pedido). Se o pedido troca
 // de dono, reinicia o ciclo. (feature 15/11/2026)
+const lastDeliverPos = new Map(); // courier -> { lat, lng, t } da última entrega (base do retorno)
+function courierPosByName(name) {
+  for (const cs of courierMap.values()) {
+    if (cs.name === name && typeof cs.lat === 'number' && typeof cs.lng === 'number') return { lat: cs.lat, lng: cs.lng };
+  }
+  return null;
+}
 function recordOrderTiming(key, o, courier, now, departed) {
   const status = o.status;
   const num = orderNumberOf(o);
@@ -1111,7 +1118,7 @@ function recordOrderTiming(key, o, courier, now, departed) {
   if (!departed) mk.inStoreSeen = true;
   const saiu = status === 'onGoing' || ((status === 'accepted' || status === 'dispatched') && departed && mk.inStoreSeen);
   if (saiu && !mk.departLogged && mk.acceptedAt != null) {
-    appendLog({ type: 'order_timing', metric: 'depart', courierName: courier, num: mk.num, secs: Math.round((now - mk.acceptedAt) / 1000) });
+    appendLog({ type: 'order_timing', metric: 'depart', courierName: courier, num: mk.num, secs: Math.round((now - mk.acceptedAt) / 1000), dueMs: orderDueMs(o) });
     mk.departLogged = true;
     mk.departedAt = now;   // marca da saída → base pro "tempo de entrega"
   }
@@ -1119,8 +1126,18 @@ function recordOrderTiming(key, o, courier, now, departed) {
   if (status === 'delivered' && !mk.deliverLogged && mk.departedAt != null) {
     let end = now;
     if (o.deliveryDate) { const dd = new Date(o.deliveryDate).getTime(); if (isFinite(dd)) end = Math.min(dd, now); }
-    appendLog({ type: 'order_timing', metric: 'deliver', courierName: courier, num: mk.num, secs: Math.max(0, Math.round((end - mk.departedAt) / 1000)) });
+    // ANÁLISE (John 22/12): onde ele estava ao marcar "entregue" ≈ endereço do cliente (sem
+    // chamada extra a API nenhuma). Dá distância da loja, velocidade, ordem da rota e o
+    // ponto de partida do retorno. dueMs = prazo do pedido → atrasou ou não.
+    const pos = courierPosByName(courier);
+    const sc = storeCoords();
+    const dueMs = orderDueMs(o);
+    const ent = { type: 'order_timing', metric: 'deliver', courierName: courier, num: mk.num, secs: Math.max(0, Math.round((end - mk.departedAt) / 1000)), dueMs };
+    if (pos) { ent.lat = pos.lat; ent.lng = pos.lng; if (sc) ent.distLojaM = Math.round(haversineM(pos.lat, pos.lng, sc.lat, sc.lng)); }
+    if (dueMs != null) ent.atrasoMin = Math.round((end - dueMs) / 60000); // >0 = entregou atrasado
+    appendLog(ent);
     mk.deliverLogged = true;
+    if (pos) lastDeliverPos.set(courier, { ...pos, t: end });
   }
 }
 
@@ -1485,14 +1502,27 @@ function processTracking(trackingList, ordersByCourierList) {
     // Tempo de retorno: do fim da ÚLTIMA entrega (ficou livre) até entrar no raio de 2km da loja.
     // (pedido do John 15/11 — grava return_timing nos logs do dia, pro relatório.)
     if (activeOrders.length > 0) {
-      cs.returnFrom = null; cs.returnLogged = false;   // pegou pedido / foi entregar → zera o ciclo
+      cs.returnFrom = null; cs.returnLogged = false; cs.returnStoreLogged = false; // pegou pedido → zera o ciclo
     } else if (cs.finishedAt) {
       if (cs.returnFrom == null && !cs.returnLogged) cs.returnFrom = cs.finishedAt;
       if (cs.returnFrom != null && !cs.returnLogged && typeof cs.lat === 'number' && typeof cs.lng === 'number') {
         const scr = storeCoords();
         if (scr && haversineM(cs.lat, cs.lng, scr.lat, scr.lng) <= RETURN_RADIUS_M) {
-          appendLog({ type: 'return_timing', courierName: cs.name, num: cs.lastOrderNumber, secs: Math.round((now - cs.returnFrom) / 1000) });
+          const ld = lastDeliverPos.get(cs.name);
+          appendLog({ type: 'return_timing', courierName: cs.name, num: cs.lastOrderNumber, secs: Math.round((now - cs.returnFrom) / 1000),
+            ...(ld ? { distM: Math.round(haversineM(ld.lat, ld.lng, scr.lat, scr.lng)) } : {}) }); // distância da última entrega até a loja
           cs.returnLogged = true;
+        }
+      }
+      // ANÁLISE (22/12): retorno ATÉ A PORTA da loja (raio 150m), além do raio de 2km acima.
+      // É o que o John quer medir: terminou a última entrega → chegou na pizzaria.
+      if (cs.returnFrom != null && !cs.returnStoreLogged && typeof cs.lat === 'number' && typeof cs.lng === 'number') {
+        const scr = storeCoords();
+        if (scr && haversineM(cs.lat, cs.lng, scr.lat, scr.lng) <= STORE_RADIUS_M) {
+          const ld = lastDeliverPos.get(cs.name);
+          appendLog({ type: 'return_store', courierName: cs.name, num: cs.lastOrderNumber, secs: Math.round((now - cs.returnFrom) / 1000),
+            ...(ld ? { distM: Math.round(haversineM(ld.lat, ld.lng, scr.lat, scr.lng)) } : {}) });
+          cs.returnStoreLogged = true;
         }
       }
     }
