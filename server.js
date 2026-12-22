@@ -153,6 +153,18 @@ function loadConfig() {
     config.willLate.text = '⚠️ {PEDIDO} está perto do prazo de entrega — 10min para o pedido atrasar';
     saveConfig();
   }
+  // Pedido do John 22/12/2026: zap de cobrança também na SEXTA + feriados 25/12 e 01/01. 1x só.
+  const wn = config.whatsappNotify || {};
+  if (!wn.migrouSexFeriados) {
+    const dias = Array.isArray(wn.days) ? wn.days : [];
+    config.whatsappNotify = {
+      ...wn,
+      days: dias.length ? [...new Set([...dias, 5])].sort() : dias,
+      extraDates: [...new Set([...(wn.extraDates || []), '2026-12-25', '2027-01-01'])].sort(),
+      migrouSexFeriados: true,
+    };
+    saveConfig();
+  }
 }
 
 // Junta os padrões fixos (label/ícone/texto) com o que o ADM salvou (texto + auto).
@@ -249,6 +261,8 @@ const WA_DEDUP_MS = 5 * 60 * 1000;
 function waDiaLiberado() {
   const dias = (config.whatsappNotify || {}).days;
   if (!Array.isArray(dias) || dias.length === 0) return true;
+  const extras = (config.whatsappNotify || {}).extraDates;          // feriados (AAAA-MM-DD)
+  if (Array.isArray(extras) && extras.includes(operationalDate())) return true;
   const dow = new Date(operationalDate() + 'T12:00:00Z').getUTCDay();
   return dias.includes(dow);
 }
@@ -2500,6 +2514,7 @@ app.get('/api/wa-status', (req, res) => {
   res.json({
     master: !!(config.whatsappNotify || {}).enabled,
     dias: (config.whatsappNotify || {}).days || [],
+    feriados: (config.whatsappNotify || {}).extraDates || [],
     valeHoje: waDiaLiberado(),
     maxPorTurno: (config.whatsappNotify || {}).maxPorTurno ?? 5,
     zapsNoTurno: Object.fromEntries(waTurnoAtual().porEntregador),
@@ -2703,6 +2718,10 @@ app.post('/api/admin/access', (req, res) => {
       maxPorTurno: req.body.whatsappNotify.maxPorTurno != null
         ? Math.max(0, Math.min(50, parseInt(req.body.whatsappNotify.maxPorTurno) || 0))
         : ((config.whatsappNotify || {}).maxPorTurno ?? 5),
+      extraDates: Array.isArray(req.body.whatsappNotify.extraDates)
+        ? [...new Set(req.body.whatsappNotify.extraDates.map(String).filter(s => /^\d{4}-\d{2}-\d{2}$/.test(s)))].sort().slice(0, 60)
+        : ((config.whatsappNotify || {}).extraDates || []),
+      migrouSexFeriados: true,
     };
   }
   if (req.body.willLate && typeof req.body.willLate === 'object') {
