@@ -2365,6 +2365,14 @@ function isAdmin(req) {
   if (agora - s.ultimo > 60000) { s.ultimo = agora; s.ip = (req.ip || '').replace('::ffff:', ''); saveAdminSessions(); }
   return true;
 }
+// Chave SÓ DE LEITURA do relatório diário (n8n "Relatório de Entregas", John 21/12/2026).
+// Guarda só o hash; a chave fica no workflow do n8n. Libera APENAS GET /api/analisador e /api/log.
+const REPORT_KEY_SHA256 = '82f45d9b4e33f94512c4f98af588373bed3a845927da0a137723c620492c5f45';
+function chaveRelatorio(req) {
+  const k = req.headers['x-report-key'];
+  if (!k || req.method !== 'GET') return false;
+  return require('crypto').createHash('sha256').update(String(k)).digest('hex') === REPORT_KEY_SHA256;
+}
 // Senha digitada na hora (só a página /relatorio.html usa; ela não guarda sessão).
 function senhaAdminDigitada(req) {
   const pass = req.headers['x-admin-password'] || req.query.adminPassword;
@@ -2713,7 +2721,7 @@ app.post('/api/track', (req, res) => {
 });
 
 app.get('/api/log', (req, res) => {
-  if (!adminOuLinkPrivado(req)) return res.status(401).json({ date: null, logs: [] });
+  if (!adminOuLinkPrivado(req) && !chaveRelatorio(req)) return res.status(401).json({ date: null, logs: [] });
   const date = req.query.date || operationalDate();
   // "all" = junta TODOS os dias, em ordem cronológica (pra caçar reincidente no histórico)
   if (date === 'all') {
@@ -3130,7 +3138,7 @@ function analisarTempos(ate, dias, courierFilter) {
 }
 
 app.get('/api/analisador', (req, res) => {
-  if (!isAdmin(req)) return res.status(401).json({ ok: false, erro: 'só ADM' }); // restrito ao ADM (John, 16/12)
+  if (!isAdmin(req) && !chaveRelatorio(req)) return res.status(401).json({ ok: false, erro: 'só ADM' }); // restrito ao ADM (John, 16/12) + chave do relatório diário
   const ate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : operationalDate();
   const dias = Math.min(Math.max(parseInt(req.query.days) || 1, 1), 90);
   try {
