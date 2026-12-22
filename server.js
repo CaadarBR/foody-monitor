@@ -206,7 +206,32 @@ function maybeAutoMessage(type, courierName, vars = {}) {
       })
       .catch(e => console.error(`[AUTO-MSG:${type}]`, e.message));
   }
-  if (m.whatsapp) notifyCourierWhatsApp(courierName, m.text, type, vars.pedido);
+  if (m.whatsapp) queueCourierWhatsApp(courierName, m0.text, type, vars);
+}
+
+// Junta num zap só os pedidos da MESMA saída (John 22/12: 20/12 o Thiberio levou 2 zaps
+// no mesmo segundo, o Pedrinho 3 em 13/12 — e cada um gastava 1 do limite do turno).
+// Espera 15s agrupando por entregador+tipo e manda "Pedidos #37, #40 precisam sair...".
+const WA_BATCH_MS = 15000;
+const _waBatch = new Map();
+function queueCourierWhatsApp(courierName, rawText, type, vars = {}) {
+  const k = String(courierName).trim().toLowerCase() + '|' + type;
+  let b = _waBatch.get(k);
+  if (!b) {
+    b = { courierName, rawText, type, vars: { ...vars }, pedidos: [] };
+    _waBatch.set(k, b);
+    setTimeout(() => {
+      _waBatch.delete(k);
+      const ped = b.pedidos.join(',');
+      let text = fillMsgVars(b.rawText, { ...b.vars, pedido: ped });
+      if (b.pedidos.length > 1) text = text.replace(/\bPedido\b/, 'Pedidos').replace(/\bprecisa\b/, 'precisam');
+      notifyCourierWhatsApp(b.courierName, text, b.type, ped || undefined);
+    }, WA_BATCH_MS);
+  }
+  if (vars.pedido != null && vars.pedido !== '') {
+    String(vars.pedido).split(',').map(p => p.trim().replace(/^#/, '')).filter(Boolean)
+      .forEach(p => { if (!b.pedidos.includes(p)) b.pedidos.push(p); });
+  }
 }
 
 // ── Espelho no WhatsApp do entregador ──────────────────────────────────────────
@@ -1056,7 +1081,10 @@ function recordOrderTiming(key, o, courier, now, departed) {
       mk.acceptLogged = true;
     }
   }
-  const saiu = status === 'onGoing' || ((status === 'accepted' || status === 'dispatched') && departed);
+  // Por GPS só conta "saiu" depois de ter sido visto NA LOJA com o pedido — senão quem aceita
+  // voltando de outra entrega ganhava "saída em 0s" no relatório (já estava fora do raio).
+  if (!departed) mk.inStoreSeen = true;
+  const saiu = status === 'onGoing' || ((status === 'accepted' || status === 'dispatched') && departed && mk.inStoreSeen);
   if (saiu && !mk.departLogged && mk.acceptedAt != null) {
     appendLog({ type: 'order_timing', metric: 'depart', courierName: courier, num: mk.num, secs: Math.round((now - mk.acceptedAt) / 1000) });
     mk.departLogged = true;
@@ -1088,21 +1116,28 @@ function trackOrderStages(ordersByCourierList) {
       const key = o.uid || o.id;
       if (key == null) continue;
       seen.add(key);
-      recordOrderTiming(key, o, courier, now, courierDepartedStore(courier));
+      const fora = courierDepartedStore(courier);
+      recordOrderTiming(key, o, courier, now, fora);
       const prev = orderStageSince.get(key);
       if (!prev || prev.status !== o.status) {
         resolveStageAlert(prev, now); // etapa anterior terminou → congela o cronômetro
-        orderStageSince.set(key, { status: o.status, since: now, alerted: false, alertId: null, courier, num: orderNumberOf(o) });
+        orderStageSince.set(key, { status: o.status, since: now, alerted: false, alertId: null, courier, num: orderNumberOf(o), inStoreSince: fora ? null : now });
         continue;
       }
+      // Cronômetro de "não aceitou / não saiu" só conta com o entregador NA LOJA (John 22/12).
+      // Antes contava desde o aceite: quem aceitava voltando de outra entrega (900m longe)
+      // levava zap "precisa sair" segundos depois de chegar (20/12 Luiz #47/#48, 19/12 Pedrinho #83).
+      if (fora) prev.inStoreSince = null;
+      else if (prev.inStoreSince == null) prev.inStoreSince = now;
       // Reatribuição com o MESMO status (ex.: dispatched Bruno → dispatched Cesar): o dono
       // mudou mas o status não. Atualiza o entregador e reinicia o cronômetro desta etapa —
       // senão o card "segurando pedido" continua no nome do entregador ANTIGO (bug).
       if (prev.courier !== courier) {
         resolveStageAlert(prev, now); // fecha o alerta do entregador anterior
-        orderStageSince.set(key, { status: o.status, since: now, alerted: false, alertId: null, courier, num: orderNumberOf(o) });
+        orderStageSince.set(key, { status: o.status, since: now, alerted: false, alertId: null, courier, num: orderNumberOf(o), inStoreSince: fora ? null : now });
         continue;
       }
+      const naLojaHa = prev.inStoreSince == null ? 0 : now - Math.max(prev.since, prev.inStoreSince);
       // JÁ SAIU da loja com o pedido (mesmo sem tocar "aceitar"/"sair" no app do Foody)?
       // A etapa de "segurando" acabou de fato — o card já some (buildHolding), mas o alerta
       // no histórico ficava com o cronômetro correndo em VERMELHO pra sempre. Congela aqui.
@@ -1110,7 +1145,7 @@ function trackOrderStages(ordersByCourierList) {
         resolveStageAlert(prev, now);
       }
 
-      if (!prev.alerted && now - prev.since >= ACCEPT_DELAY_MS) {
+      if (!prev.alerted && naLojaHa >= ACCEPT_DELAY_MS) {
         if (o.status === 'dispatched') {
           // Só alarma "recebeu e não aceitou" se ele AINDA está na loja. Se o GPS
           // mostra que já saiu (>raio da loja), ele partiu com o pedido — não alarma.
@@ -1135,8 +1170,8 @@ function trackOrderStages(ordersByCourierList) {
       // ainda está na loja (trava de GPS — se já saiu, tá a caminho). Msg REAL 1x por PEDIDO.
       const wl = config.willLate || {};
       const demorando = (o.status === 'dispatched' || o.status === 'accepted')
-        && now - prev.since >= (wl.notAcceptedMin ?? 5) * 60000
-        && !courierDepartedStore(courier);
+        && naLojaHa >= (wl.notAcceptedMin ?? 5) * 60000
+        && !fora;
       if (wl.enabled !== false && demorando && !willlateAlertedOrders.has(key)) {
         const dueMs = orderDueMs(o);
         if (dueMs != null && (dueMs - now) <= (wl.slaLeftMin ?? 10) * 60000) {
