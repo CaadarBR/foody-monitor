@@ -706,31 +706,56 @@ function cwGeoForNum(num) {
   return best;
 }
 
+let cwGeoBusySince = 0, cwGeoLastErr = null;
+
+// ── VELOCIDADE do entregador (27/12/2026, pedido do John) ─────────────────────────
+// Média nos últimos ~60s, a partir das posições que o poll JÁ recebe (zero chamada extra).
+// Amostras ficam fora do courierMap pra não irem no stream (só o número vai).
+const speedSamples = new Map(); // id -> [[ts, lat, lng], ...]
+function updateSpeed(id, cs, now) {
+  let s = speedSamples.get(id);
+  if (!s) { s = []; speedSamples.set(id, s); }
+  const last = s[s.length - 1];
+  if (!last || last[1] !== cs.lat || last[2] !== cs.lng) s.push([now, cs.lat, cs.lng]);
+  while (s.length > 1 && now - s[0][0] > 60000) s.shift();
+  const o = s[0], dt = (now - o[0]) / 1000;
+  if (dt < 15) return; // pouca janela → mantém o último valor
+  const kmh = Math.round(haversineM(o[1], o[2], cs.lat, cs.lng) / dt * 3.6);
+  cs.speedKmh = kmh > 140 ? null : kmh; // salto de GPS não vira velocidade
+  cs.speedAt = now;
+}
 async function refreshOrderGeo() {
-  if (cwGeoBusy) return;
+  // 27/12: o mapa ficou o turno inteiro "sem coordenada" — uma chamada ao CW travada (sem
+  // timeout) deixava cwGeoBusy=true pra sempre. Agora toda chamada tem timeout e, por garantia,
+  // a trava se solta sozinha depois de 2 min.
+  if (cwGeoBusy && Date.now() - cwGeoBusySince < 120000) return;
   const now = Date.now();
   const faltam = foodyMapOrders()
     .map(x => String(orderNumberOf(x.o)))
     .filter(n => !cwGeoForNum(n) && !(cwNumGaveUp.has(n) && now - cwNumGaveUp.get(n) < 10 * 60000));
   if (!faltam.length || now - cwGeoListTs < CW_GEO_LIST_MS) return;
-  cwGeoBusy = true; cwGeoListTs = now;
+  cwGeoBusy = true; cwGeoBusySince = now; cwGeoListTs = now;
   try {
     const since = new Date(now - 8 * 3600 * 1000).toISOString();
     const r = await cwFetch(`${CW_BASE}/api/partner/v1/orders?updated_since=${encodeURIComponent(since)}`, {
       headers: { 'X-API-KEY': CW_API_KEY, 'X-PARTNER-KEY': CW_PARTNER_KEY, 'accept': 'application/json' },
+      signal: AbortSignal.timeout(15000),
     });
     if (!r.ok) throw new Error('CW lista ' + r.status);
     const data = await r.json();
     const lista = (Array.isArray(data) ? data : (data.orders || data.data || []))
-      .filter(o => String(o.order_type || '').toLowerCase() === 'delivery' && !cwGeoById.has(o.id)
+      // falha numa chamada NÃO marca o pedido pra sempre: tenta de novo depois de 3 min
+      .filter(o => String(o.order_type || '').toLowerCase() === 'delivery'
+        && (!cwGeoById.has(o.id) || (cwGeoById.get(o.id).miss && now - (cwGeoById.get(o.id).ts || 0) > 3 * 60000))
         && !CW_DONE.has(String(o.status || '').toLowerCase())) // finalizado/cancelado não vai pro mapa
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))); // mais novos primeiro
     for (const o of lista.slice(0, CW_GEO_MAX_DETAILS)) {
       try {
         const rd = await cwFetch(`${CW_BASE}/api/partner/v1/orders/${o.id}`, {
           headers: { 'X-API-KEY': CW_API_KEY, 'X-PARTNER-KEY': CW_PARTNER_KEY, 'accept': 'application/json' },
+          signal: AbortSignal.timeout(15000),
         });
-        if (!rd.ok) { cwGeoById.set(o.id, { miss: true }); continue; }
+        if (!rd.ok) { cwGeoById.set(o.id, { miss: true, ts: now }); continue; }
         const d = await rd.json();
         const a = d.delivery_address || {};
         const lat = parseFloat(a.latitude), lng = parseFloat(a.longitude);
@@ -743,7 +768,7 @@ async function refreshOrderGeo() {
           cliente: String((d.customer || {}).name || '').trim().split(/\s+/)[0].toLowerCase(),
           createdMs: Date.parse(d.created_at) || now,
         });
-      } catch (e) { cwGeoById.set(o.id, { miss: true }); }
+      } catch (e) { cwGeoById.set(o.id, { miss: true, ts: now }); }
     }
     // Pedido do Foody que continua sem par depois de varrer tudo → para de insistir por 10min
     if (lista.length <= CW_GEO_MAX_DETAILS) {
@@ -752,10 +777,84 @@ async function refreshOrderGeo() {
     // limpa cache velho
     for (const [id, g] of cwGeoById) if (!g.miss && now - g.createdMs > 2 * CW_GEO_KEEP_MS) cwGeoById.delete(id);
     console.log(`[MAPA-PEDIDOS] coords no cache: ${[...cwGeoById.values()].filter(g => !g.miss).length}`);
+    cwGeoLastErr = null;
   } catch (e) {
+    cwGeoLastErr = { ts: now, msg: e.message };
     console.warn('[MAPA-PEDIDOS] CW falhou:', e.message);
   } finally {
     cwGeoBusy = false;
+  }
+}
+
+// ── GAMI NO MAPA (27/12/2026) ──────────────────────────────────────────────────────
+// Corridas do Gami (motoboy terceirizado) em andamento: motoboy, status e as paradas (destino
+// com lat/lng e nº do pedido em id_externo). O Gami NÃO manda a posição ao vivo do motoboy
+// nessa lista (precisa de HAR da tela de acompanhamento do Gami pra isso).
+// Cookie da sessão: lido da data table do n8n (o n8n mantém fresco — mesmo esquema do hub).
+// A chave do n8n vem SÓ da env N8N_API_KEY (este repo é PÚBLICO: não colocar chave no código).
+// Volume: 1 chamada a cada 60s, e só com o mapa aberto (o painel do Gami bate a cada 10s).
+// Erro (sessão caída etc.) → pausa 5 min, não insiste e não renova sessão (isso é do n8n/hub).
+const N8N_BASE = (process.env.N8N_BASE_URL || 'https://varandas-pizzaria-n8n.86ltfv.easypanel.host').trim();
+const N8N_API_KEY = (process.env.N8N_API_KEY || '').trim();
+const GAMI_COOKIE_TABLE = (process.env.GAMI_COOKIE_DATATABLE_ID || 'YkjvBCI1sW9SgZ4Q').trim();
+const GAMI_LIST_MS = 60 * 1000;
+const gamiState = { ts: 0, runs: [], err: null, busy: false, cookie: null, cookieTs: 0, pauseUntil: 0 };
+
+async function gamiCookie() {
+  if (gamiState.cookie && Date.now() - gamiState.cookieTs < 5 * 60000) return gamiState.cookie;
+  const r = await fetch(`${N8N_BASE}/api/v1/data-tables/${GAMI_COOKIE_TABLE}/rows`, {
+    headers: { 'X-N8N-API-KEY': N8N_API_KEY, accept: 'application/json' },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!r.ok) throw new Error('n8n ' + r.status);
+  const c = (((await r.json()) || {}).data || [])[0]?.Cookie;
+  if (!c) throw new Error('n8n sem cookie do Gami');
+  gamiState.cookie = c; gamiState.cookieTs = Date.now();
+  return c;
+}
+
+function gamiNome(s) { // "Anderson Rafael Dos Santos Silva 355" -> "Anderson Rafael"
+  const p = String(s || '').replace(/\s+\d+\s*$/, '').trim().split(/\s+/).filter(Boolean);
+  const out = p.slice(0, 1);
+  for (const w of p.slice(1)) { out.push(w); if (!/^(d[aeo]s?|e)$/i.test(w)) break; } // "Thiago Da Silva", não "Thiago Da"
+  return out.join(' ');
+}
+
+async function refreshGami() {
+  const now = Date.now();
+  if (!N8N_API_KEY) { gamiState.err = 'falta configurar N8N_API_KEY no Easypanel'; return; }
+  if (gamiState.busy || now - gamiState.ts < GAMI_LIST_MS || now < gamiState.pauseUntil) return;
+  gamiState.busy = true; gamiState.ts = now;
+  try {
+    const cookie = await gamiCookie();
+    const r = await fetch('https://app.gamidelivery.com.br/solicitacao/listaPedidos?nova_integracao=true', {
+      headers: {
+        Accept: '*/*', 'X-Requested-With': 'XMLHttpRequest', Cookie: cookie,
+        Referer: 'https://app.gamidelivery.com.br/solicitacao/gestaoPedido',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36',
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (r.status === 401 || r.status === 403) throw new Error('sessão do Gami expirada');
+    let d; try { d = JSON.parse(await r.text()); } catch (_) { throw new Error('sessão do Gami expirada (veio página de login)'); }
+    gamiState.runs = (Array.isArray(d.response) ? d.response : [])
+      .filter(s => !['F', 'C'].includes(String(s.status))) // F = entregue, C = cancelada
+      .map(s => ({
+        id: String(s.id), status: String(s.status || ''), statusTxt: s.status_formatado || '',
+        motoboy: gamiNome(s.entregador) || null, criado: s.data_hora || null,
+        paradas: (s.paradas || []).map(p => {
+          const lat = parseFloat(p.lat), lng = parseFloat(p.lng);
+          const num = (String(p.id_externo || '').match(/\d+/) || [])[0] || null;
+          return { num, ordem: +p.parada_ordem || 0, bairro: p.bairro || '', entregue: p.status_parada === 'S',
+                   lat: Number.isFinite(lat) ? lat : null, lng: Number.isFinite(lng) ? lng : null };
+        }).sort((a, b) => a.ordem - b.ordem),
+      }));
+    gamiState.err = null;
+  } catch (e) {
+    gamiState.err = e.message; gamiState.pauseUntil = now + 5 * 60000; gamiState.cookieTs = 0;
+    console.warn('[MAPA-GAMI]', e.message);
+  } finally {
+    gamiState.busy = false;
   }
 }
 
@@ -1405,7 +1504,7 @@ function processTracking(trackingList, ordersByCourierList) {
     // Só sobrescreve a posição se vier válida — preserva a ÚLTIMA localização boa
     // (senão um poll com GPS null apaga a posição e o "sumiu do mapa" fica sem coords).
     const hasGps = typeof tc.latitute === 'number' && typeof tc.longitude === 'number';
-    if (hasGps) { cs.lat = tc.latitute; cs.lng = tc.longitude; cs.lastGpsAt = now; }
+    if (hasGps) { cs.lat = tc.latitute; cs.lng = tc.longitude; cs.lastGpsAt = now; updateSpeed(id, cs, now); }
     cs.noGps = !hasGps; // presente no rastreamento mas sem mandar posição (celular parado/sinal fraco)
     cs.activeOrderCount = activeOrders.length;
 
@@ -2570,6 +2669,10 @@ app.get('/api/wa-status', (req, res) => {
 app.get('/api/map-orders', (req, res) => {
   if (!adminOuLinkPrivado(req)) return res.status(401).json({ orders: [] });
   refreshOrderGeo().catch(() => {}); // não espera — completa as coords em segundo plano
+  refreshGami().catch(() => {});
+  // nº do pedido -> corrida do Gami ativa (parada ainda não entregue)
+  const gamiPorNum = new Map();
+  for (const run of gamiState.runs) for (const p of run.paradas) if (p.num && !p.entregue) gamiPorNum.set(p.num, { run, p });
   const orders = foodyMapOrders().map(({ o, courier }) => {
     const num = String(orderNumberOf(o));
     const g0 = cwGeoForNum(num);
@@ -2578,15 +2681,24 @@ app.get('/api/map-orders', (req, res) => {
     // (garante que o nº do pedido casou com o pedido certo). Sem nome dos dois lados → aceita.
     const bate = !g0 || !g0.cliente || !cliente || g0.cliente === cliente.toLowerCase();
     const g = bate ? g0 : null;
+    const gm = gamiPorNum.get(num);
+    // sem coord do CW → usa a do destino no Gami (o Gami recebeu o endereço do mesmo pedido)
+    const lat = g && g.lat != null ? g.lat : (gm ? gm.p.lat : null);
+    const lng = g && g.lng != null ? g.lng : (gm ? gm.p.lng : null);
     return {
       num, uid: o.uid || o.id, status: o.status || null, courier, cliente,
       nomeNaoBate: !bate || undefined,
       due: orderDueMs(o),
-      lat: g ? g.lat : null, lng: g ? g.lng : null,
-      bairro: g ? g.bairro : '', endereco: g ? g.endereco : '',
+      lat, lng,
+      bairro: g ? g.bairro : (gm ? gm.p.bairro : ''), endereco: g ? g.endereco : '',
+      gami: gm ? { motoboy: gm.run.motoboy, statusTxt: gm.run.statusTxt } : undefined,
     };
   });
-  res.json({ orders });
+  res.json({
+    orders,
+    gami: { runs: gamiState.runs, err: gamiState.err, ts: gamiState.ts || null },
+    geo: { coords: [...cwGeoById.values()].filter(g => !g.miss).length, falhas: [...cwGeoById.values()].filter(g => g.miss).length, erro: cwGeoLastErr },
+  });
 });
 
 // Página do MAPA privado (só pra quem tem o link com o token certo). Serve o HTML dedicado.

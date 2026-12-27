@@ -44,6 +44,11 @@
   .parked { font-size: 11px; font-weight: 700; margin-top: 6px; }
   .parked.wait { color: var(--slate); }
   .parked.stop { color: var(--orange); }
+  .spd { font-size: 11px; font-weight: 700; margin-top: 6px; color: #7dd3fc; }
+  .gcard { background: var(--panel2); border: 1px solid var(--line); border-left: 4px solid #a855f7; border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; font-size: 12px; }
+  .gcard .r1 { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; }
+  .gcard .r2 { color: var(--mut); font-size: 11px; margin-top: 3px; }
+  .gcard .ok { color: var(--green); text-decoration: line-through; }
   .empty { color: var(--mut); font-size: 12px; text-align: center; padding: 20px 8px; }
 
   .b-green  { color: var(--green);  background: rgba(34,197,94,.14); }
@@ -98,6 +103,8 @@
     <div class="side">
       <h2>Entregadores</h2>
       <div id="list"><div class="empty">carregando…</div></div>
+      <h2 style="margin-top:16px">Gami <span id="gamiCount"></span></h2>
+      <div id="glist"><div class="empty">carregando…</div></div>
       <h2 style="margin-top:16px">Pedidos <span id="ordCount"></span></h2>
       <div id="olist"><div class="empty">carregando…</div></div>
     </div>
@@ -143,7 +150,16 @@
       if (c.status === 'delivering' && c.parkedAtStore === false && isParked(c)) return '#f97316';
       return hex(c);
     }
-    function isParked(c) { return c.status === 'delivering' && c.stSince && (Date.now() - c.stSince) > 120000; }
+    function isParked(c) {
+      if (!c.stSince || (Date.now() - c.stSince) <= 120000) return false;
+      return c.status === 'delivering' || (c.status === 'available' && c.parkedAtStore === false);
+    }
+    // velocidade (média do último minuto, calculada no servidor) — só quando está andando
+    function speedTxt(c) {
+      if (isParked(c) || typeof c.speedKmh !== 'number' || c.speedKmh < 5) return '';
+      if (!c.speedAt || Date.now() - c.speedAt > 90000) return '';
+      return '🏍️ ' + c.speedKmh + ' km/h';
+    }
     function fmtDur(ms) {
       if (!ms || ms < 0) ms = 0; const s = Math.floor(ms/1000);
       const m = Math.floor(s/60), r = s%60; return m + ':' + String(r).padStart(2,'0');
@@ -197,6 +213,7 @@
       let p = `<b>${c.name}</b> · ${label}`;
       if (c.activeOrderCount) p += `<br>${c.activeOrderCount} pedido(s)${held ? ' — ' + held : ''}`;
       if (isParked(c)) p += `<br>${c.parkedAtStore ? '⏳ aguardando' : '📍 parado'} há ${fmtDur(Date.now()-c.stSince)}`;
+      if (speedTxt(c)) p += `<br>${speedTxt(c)}`;
       if (c.lat) p += `<br><a href="https://www.google.com/maps?q=${c.lat},${c.lng}" target="_blank" style="color:#7ab0ff">ver no Google Maps</a>`;
       return p;
     }
@@ -216,6 +233,7 @@
           <div class="row1"><div class="nm">${c.name}</div><div class="badge ${bcls}">${label}</div></div>
           <div class="sub">${veic}${c.noGps?' · 📵 sem GPS':''}${c.lastOrderNumber?' · último #'+c.lastOrderNumber:''}</div>
           ${parked}
+          ${speedTxt(c) ? `<div class="spd">${speedTxt(c)}</div>` : ''}
           ${chips?`<div class="meta">${chips}</div>`:''}
         </div>`;
       }).join('');
@@ -245,6 +263,7 @@
       onGoing:    { cor: '#60a5fa', txt: 'A caminho' },
     };
     function ordStage(o) {
+      if (o.gami) return { cor: '#a855f7', txt: 'Gami' + (o.gami.statusTxt ? ' · ' + o.gami.statusTxt : '') };
       if (!o.courier) return o.status === 'open' ? ORD_STAGE.open : ORD_STAGE.pending;
       return ORD_STAGE[o.status] || { cor: '#94a3b8', txt: o.status || '—' };
     }
@@ -299,7 +318,7 @@
         const st = ordStage(o), d = dueInfo(o), geo = typeof o.lat === 'number';
         return `<div class="ocard ${geo ? '' : 'nogeo'}" style="border-left-color:${st.cor}" data-uid="${o.uid}">
           <div class="r1"><span>#${o.num}${o.bairro ? ' · ' + o.bairro : ''}</span>${d ? `<span class="due ${d.cls}">${d.txt}</span>` : ''}</div>
-          <div class="r2">${st.txt}${o.courier ? ' — 🛵 ' + o.courier : ''}${geo ? '' : ' · 📍 sem coordenada ainda'}</div>
+          <div class="r2">${st.txt}${o.courier ? ' — 🛵 ' + o.courier : (o.gami && o.gami.motoboy ? ' — 🛵 ' + o.gami.motoboy : '')}${geo ? '' : ' · 📍 sem coordenada ainda'}</div>
         </div>`;
       }).join('');
       el.querySelectorAll('.ocard').forEach(c => c.onclick = () => {
@@ -307,10 +326,36 @@
         if (m) { map.setView(m.getLatLng(), 16); m.openPopup(); }
       });
     }
+    // ── GAMI: corridas em andamento (motoboy terceirizado). Pino roxo no destino que não
+    //    aparece nos pedidos do Foody. A posição AO VIVO do motoboy do Gami ainda não vem.
+    const gamiMarkers = {};
+    function renderGami(g, orders) {
+      const runs = g.runs || [];
+      document.getElementById('gamiCount').textContent = runs.length ? '(' + runs.length + ')' : '';
+      const el = document.getElementById('glist');
+      if (g.err) el.innerHTML = '<div class="empty">Gami indisponível: ' + g.err + '</div>';
+      else if (!runs.length) el.innerHTML = '<div class="empty">nenhuma corrida do Gami agora</div>';
+      else el.innerHTML = runs.map(r => {
+        const par = r.paradas.map(p => '<span class="' + (p.entregue ? 'ok' : '') + '">#' + (p.num || '?') + '</span>').join(' → ');
+        return '<div class="gcard"><div class="r1"><span>🛵 ' + (r.motoboy || 'sem motoboy ainda') + '</span><span>' + r.statusTxt + '</span></div>'
+          + '<div class="r2">' + par + '</div></div>';
+      }).join('');
+      const noFoody = new Set(orders.filter(o => typeof o.lat === 'number').map(o => String(o.num)));
+      const seen = new Set();
+      for (const r of runs) for (const p of r.paradas) {
+        if (p.entregue || typeof p.lat !== 'number' || noFoody.has(String(p.num))) continue;
+        const key = r.id + '-' + p.num; seen.add(key);
+        const icon = L.divIcon({ className: '', html: '<div class="opin"><div class="tag" style="background:#a855f7">#' + (p.num || '?') + '</div></div>', iconSize: [0, 0], iconAnchor: [0, 0] });
+        if (gamiMarkers[key]) gamiMarkers[key].setLatLng([p.lat, p.lng]).setIcon(icon);
+        else gamiMarkers[key] = L.marker([p.lat, p.lng], { icon, zIndexOffset: -100 }).addTo(map);
+        gamiMarkers[key].bindPopup('<b>Pedido #' + (p.num || '?') + '</b> · Gami<br>🛵 ' + (r.motoboy || 'sem motoboy ainda') + ' · ' + r.statusTxt + (p.bairro ? '<br>📍 ' + p.bairro : ''));
+      }
+      for (const k in gamiMarkers) if (!seen.has(k)) { map.removeLayer(gamiMarkers[k]); delete gamiMarkers[k]; }
+    }
     async function loadOrders() {
       try {
         const r = await fetch('/api/map-orders?k=' + encodeURIComponent(TOKEN));
-        if (r.ok) renderOrders((await r.json()).orders || []);
+        if (r.ok) { const j = await r.json(); renderOrders(j.orders || []); renderGami(j.gami || {}, j.orders || []); }
       } catch (_) {}
     }
     loadOrders();
