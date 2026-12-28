@@ -983,6 +983,9 @@
           <input type="checkbox" id="willLateEnabled"><span>Avisar quando ele <b>não aceitou</b> o pedido e o <b>prazo está estourando</b></span>
         </label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
+          <input type="checkbox" id="willLateFoodyChat"><span>📨 Mandar também no <b>chat do Foody</b> ("Pedido #X — 10min para atrasar")</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
           <input type="checkbox" id="willLateWhatsapp"><span>📲 Espelhar também no <b>WhatsApp</b> do entregador (precisa do master 📲 ligado)</span>
         </label>
         <div style="display:flex;gap:10px;">
@@ -2143,6 +2146,7 @@ async function loadAdminExtras() {
     document.getElementById('willLateSlaLeft').value     = wl.slaLeftMin || 10;
     if (wl.text) document.getElementById('willLateText').value = wl.text;
     document.getElementById('willLateWhatsapp').checked = !!wl.whatsapp;
+    document.getElementById('willLateFoodyChat').checked = wl.foodyChat === true;
     document.getElementById('whatsappNotifyEnabled').checked = !!(access.whatsappNotify || {}).enabled;
     const waDias = (access.whatsappNotify || {}).days || [];
     document.querySelectorAll('#waDays input[data-dow]').forEach(cb => { cb.checked = waDias.includes(Number(cb.dataset.dow)); });
@@ -2245,6 +2249,7 @@ async function saveSettings() {
   const willLate = {
     enabled:        document.getElementById('willLateEnabled').checked,
     whatsapp:       document.getElementById('willLateWhatsapp').checked,
+    foodyChat:      document.getElementById('willLateFoodyChat').checked,
     notAcceptedMin: Math.max(1, parseInt(document.getElementById('willLateNotAccepted').value) || 5),
     slaLeftMin:     Math.max(1, parseInt(document.getElementById('willLateSlaLeft').value) || 10),
     text:           document.getElementById('willLateText').value.trim(),

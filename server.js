@@ -98,7 +98,7 @@ let config = {
   // E o prazo de entrega (deliveryDueDate) está a <= slaLeftMin de estourar → manda msg REAL
   // automática pro entregador. ATIVO por padrão (pedido do John, 02/10). Tempos/texto editáveis.
   // whatsapp: espelha esse aviso também no zap do entregador (off por padrão).
-  willLate: { enabled: true, whatsapp: false, notAcceptedMin: 5, slaLeftMin: 10, text: '⚠️ {PEDIDO} está perto do prazo de entrega — 10min para o pedido atrasar' },
+  willLate: { enabled: true, foodyChat: false, whatsapp: false, notAcceptedMin: 5, slaLeftMin: 10, text: '⚠️ {PEDIDO} está perto do prazo de entrega — 10min para o pedido atrasar' },
   zones: [],            // cercas virtuais: [{ id, name, polygon: [[lat,lng],...] }]
   mapToken: '',         // token do LINK PRIVADO do mapa (só o John). Gerado 1x no load; libera só leitura.
 };
@@ -1323,7 +1323,9 @@ function trackOrderStages(ordersByCourierList) {
           const wlAlert = addAlert('willlate', `${courier} ${oque} o #${prev.num} e ${quando} — VAI ATRASAR!`, courier, { stageSince: prev.since });
           prev.willlateAlertId = wlAlert.id;
           const txt = (wl.text || '⚠️ {PEDIDO} está perto do prazo de entrega').replace(/{PEDIDO}/g, `#${prev.num}`);
-          sendNudgeMessage(courier, txt)
+          // Chat do Foody: desligado por padrão (John 28/12: no chat só App Conectado/Desconectado
+          // e fim de expediente). Alerta de tela e zap continuam.
+          if (wl.foodyChat === true) sendNudgeMessage(courier, txt)
             .then(() => appendLog({ type: 'auto_willlate', courierName: courier, num: prev.num }))
             .catch(e => console.error('[WILLLATE]', e.message));
           // Zap: texto próprio, neutro e sem emoji; junta os pedidos da mesma saída (15s).
@@ -2686,7 +2688,7 @@ app.get('/api/wa-status', (req, res) => {
   const tipos = {};
   for (const [t, m] of Object.entries(msgs)) tipos[t] = { foody: !!m.auto, whatsapp: !!m.whatsapp };
   const wl = config.willLate || {};
-  tipos.willlate = { foody: wl.enabled !== false, whatsapp: !!wl.whatsapp };
+  tipos.willlate = { foody: wl.enabled !== false && wl.foodyChat === true, whatsapp: !!wl.whatsapp };
   const se = config.shiftEndMessage || {};
   tipos.shiftEnd = { foody: !!se.enabled, whatsapp: !!se.whatsapp };
   res.json({
@@ -2923,6 +2925,7 @@ app.post('/api/admin/access', (req, res) => {
     const num = (v, def) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : def; };
     config.willLate = {
       enabled:        w.enabled !== false, // padrão ON — só desliga se mandar explicitamente false
+      foodyChat:      !!w.foodyChat,       // manda no chat do Foody (padrão OFF desde 28/12)
       whatsapp:       !!w.whatsapp,        // espelha no zap (padrão OFF)
       notAcceptedMin: num(w.notAcceptedMin, cur.notAcceptedMin || 5),
       slaLeftMin:     num(w.slaLeftMin, cur.slaLeftMin || 10),
