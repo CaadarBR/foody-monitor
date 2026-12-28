@@ -1093,6 +1093,9 @@
           <input type="checkbox" id="shiftEndMsgEnabled"><span>📨 Avisar os <b>entregadores</b> (manda a mensagem abaixo no chat do Foody)</span>
         </label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
+          <input type="checkbox" id="shiftEndMsgWhatsapp"><span>📲 Mandar também no <b>WhatsApp</b> dos entregadores (número da pizzaria)</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;margin-bottom:8px;">
           <input type="checkbox" id="shiftEndMsgNotifyOwner"><span>🔔 Me avisar no <b>meu celular</b> (notificação push de "expediente encerrado")</span>
         </label>
         <textarea id="shiftEndMsgText" maxlength="300" style="font-family:inherit;min-height:60px;">Expediente encerrado. Obrigado pelo trabalho de hoje! 🌙</textarea>
@@ -1102,8 +1105,10 @@
           Dispara <b>uma vez</b>, no encerramento do turno, pra <b>todos os entregadores que trabalharam
           no turno</b> (não só os que ainda estão online no segundo do encerramento). Vai no chat do Foody
           de cada um (só se "Avisar os entregadores" estiver ligado — ⚠️ mensagem <b>REAL</b>).
+          <br>📲 <b>WhatsApp:</b> sai pelo número da pizzaria (sessão default), pro telefone do cadastro do Entregas,
+          1 por entregador, um de cada vez. Independe do espelho do WhatsApp e dos dias marcados nele.
           O aviso no seu celular é independente. Padrão: entregadores <b>OFF</b>, seu celular <b>ON</b>.
-          <br>O botão <b>"Enviar agora (teste)"</b> manda na hora, ignorando o toggle — pra você conferir.
+          <br>O botão <b>"Enviar agora (teste)"</b> manda na hora, ignorando o toggle — pra você conferir (no WhatsApp só se a caixa 📲 estiver marcada).
         </div>
       </div>
 
@@ -2045,12 +2050,13 @@ async function reactivateNow() {
 async function sendShiftEndTest() {
   const out = document.getElementById('shiftEndTestResult');
   const txt = document.getElementById('shiftEndMsgText').value.trim();
-  if (!confirm('Enviar a mensagem de fim de expediente AGORA pra todos os entregadores do turno? (mensagem REAL no chat do Foody)')) return;
+  const comZap = document.getElementById('shiftEndMsgWhatsapp').checked;
+  if (!confirm('Enviar a mensagem de fim de expediente AGORA pra todos os entregadores do turno? (mensagem REAL no chat do Foody' + (comZap ? ' E no WhatsApp' : '') + ')')) return;
   out.textContent = 'Enviando…';
   try {
     const r = await fetch('/api/admin/shift-end/test', {
       method: 'POST', headers: { 'x-admin-token': adminPass, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: txt }),
+      body: JSON.stringify({ text: txt, whatsapp: comZap }),
     }).then(r => r.json());
     if (r.ok) {
       const sent = r.sent || [];
@@ -2063,6 +2069,12 @@ async function sendShiftEndTest() {
         if (failed.length) {
           html += (html ? '<br>' : '') + `❌ Falhou pra <b>${failed.length}</b>: ` +
             failed.map(f => `${f.name} (${f.error})`).join('; ');
+        }
+        if (Array.isArray(r.zap)) {
+          const zOk = r.zap.filter(z => z.ok).map(z => z.name);
+          const zNo = r.zap.filter(z => !z.ok);
+          html += '<br>📲 WhatsApp: ' + (zOk.length ? `enviado pra <b>${zOk.length}</b> (${zOk.join(', ')})` : 'nenhum enviado') +
+            (zNo.length ? `; não foi pra ${zNo.map(z => `${z.name} (${z.error || '?'})`).join('; ')}` : '');
         }
         out.innerHTML = html;
         out.style.color = failed.length ? 'var(--danger, #ef4444)' : 'var(--good, #10b981)';
@@ -2120,6 +2132,7 @@ async function loadAdminExtras() {
     const sem = access.shiftEndMessage || {};
     document.getElementById('shiftEndMsgEnabled').checked     = !!sem.enabled;
     document.getElementById('shiftEndMsgNotifyOwner').checked = sem.notifyOwner !== false;
+    document.getElementById('shiftEndMsgWhatsapp').checked    = !!sem.whatsapp;
     if (sem.text) document.getElementById('shiftEndMsgText').value = sem.text;
     const wh = access.webhooks || {};
     document.getElementById('webhookFimUrls').value = (wh.fimExpediente || []).join('\n');
@@ -2143,6 +2156,7 @@ async function loadAdminExtras() {
       autoDispatchInterval: ad.intervalMs || 2000,
       autoShift:            !!as.enabled,
       shiftEndMessage:      !!sem.enabled,
+      shiftEndWhatsapp:     !!sem.whatsapp,
       whatsappNotify:       !!(access.whatsappNotify || {}).enabled,
     };
   }
@@ -2225,6 +2239,7 @@ async function saveSettings() {
   const shiftEndMessage = {
     enabled:     document.getElementById('shiftEndMsgEnabled').checked,
     notifyOwner: document.getElementById('shiftEndMsgNotifyOwner').checked,
+    whatsapp:    document.getElementById('shiftEndMsgWhatsapp').checked,
     text:        document.getElementById('shiftEndMsgText').value.trim(),
   };
   const willLate = {
@@ -2268,6 +2283,9 @@ async function saveSettings() {
   }
   if (shiftEndMessage.enabled && !accessCache.shiftEndMessage) {
     if (!confirm('Você ativou a MENSAGEM de fim de expediente. Ela será enviada de verdade pra todos os entregadores ativos quando o turno encerrar. Confirmar?')) return;
+  }
+  if (shiftEndMessage.whatsapp && !accessCache.shiftEndWhatsapp) {
+    if (!confirm('Você ativou a mensagem de fim de expediente no WHATSAPP. Ela vai de verdade, pelo número da pizzaria, pra todos os entregadores do turno quando o expediente encerrar (1 por entregador). Confirmar?')) return;
   }
   // WhatsApp: confirma ao LIGAR o master (manda mensagem REAL no zap dos entregadores)
   const newWaMarcado = Object.values(messages).some(m => m.whatsapp) || willLate.whatsapp;

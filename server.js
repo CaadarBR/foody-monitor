@@ -2036,9 +2036,38 @@ function dispararWebhooksFimExpediente(opDate) {
 
 // Manda a mensagem única de "fim de expediente" pros entregadores do turno. 1x por turno no
 // automático. force=true ignora o toggle (usado pelo botão "enviar agora / teste"). Dedup por nome.
+// Zap de fim de expediente: vai pelo Entregas (/api/entregadores/notificar → WAHA sessão default,
+// número da pizzaria). Toggle PRÓPRIO (shiftEndMessage.whatsapp), independente do master do espelho:
+// não é cobrança, é 1 aviso por turno. Resolve {enviado, motivo}.
+function zapFimExpediente(nome, texto, test = false) {
+  if (!ENTREGAS_TOKEN) {
+    appendLog({ type: 'wa_mirror', courierName: nome, msg: texto, alertType: 'shiftEnd', enviado: false, motivo: 'ENTREGAS_TOKEN não configurado no servidor', test });
+    return Promise.resolve({ enviado: false, motivo: 'ENTREGAS_TOKEN não configurado' });
+  }
+  return fetch(`${ENTREGAS_URL}/api/entregadores/notificar`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cron-secret': ENTREGAS_TOKEN },
+    body: JSON.stringify({ nome, texto }),
+    signal: AbortSignal.timeout(20000),
+  })
+    .then(r => r.json().catch(() => ({})))
+    .then(j => {
+      const out = { enviado: !!j.enviado, motivo: j.motivo || j.erro || null };
+      appendLog({ type: 'wa_mirror', courierName: nome, msg: texto, alertType: 'shiftEnd', enviado: out.enviado, motivo: out.motivo, test });
+      console.log(`[FIM-EXPEDIENTE zap] ${nome} → ${out.enviado ? 'enviado' : 'NÃO (' + (out.motivo || '?') + ')'}`);
+      return out;
+    })
+    .catch(e => {
+      appendLog({ type: 'wa_mirror', courierName: nome, msg: texto, alertType: 'shiftEnd', enviado: false, motivo: e.message, test });
+      return { enviado: false, motivo: e.message };
+    });
+}
+
 function sendShiftEndMessages(force = false, overrideText = null) {
   const cfg = config.shiftEndMessage || {};
-  if (!force && !cfg.enabled) return { sent: 0, names: [] };
+  const viaFoody = force || !!cfg.enabled;
+  const viaZap = !!cfg.whatsapp;
+  if (!viaFoody && !viaZap) return { sent: 0, names: [] };
   const text = (overrideText && overrideText.trim())
     || (cfg.text && cfg.text.trim())
     || 'Expediente encerrado. Obrigado pelo trabalho de hoje! 🌙';
@@ -2048,18 +2077,20 @@ function sendShiftEndMessages(force = false, overrideText = null) {
     return { sent: 0, names: [] };
   }
   for (const name of names) {
-    sendNudgeMessage(name, text)
+    if (viaFoody) sendNudgeMessage(name, text)
       .then(r => { appendLog({ type: 'shiftend_msg', courierName: r.courierName, msg: text }); console.log(`[FIM-EXPEDIENTE] → ${r.courierName}`); })
       .catch(e => console.error('[FIM-EXPEDIENTE]', name, e.message));
   }
-  appendLog({ type: 'shiftend_broadcast', count: names.length, names, forced: !!force });
+  // Zap em série (1 por vez, com folga) pra não disparar rajada no WAHA.
+  if (viaZap) (async () => { for (const name of names) { await zapFimExpediente(name, text); await new Promise(r => setTimeout(r, 1500 + Math.random() * 1500)); } })();
+  appendLog({ type: 'shiftend_broadcast', count: names.length, names, forced: !!force, foody: viaFoody, whatsapp: viaZap });
   console.log(`[FIM-EXPEDIENTE] enviando pra ${names.length}: ${names.join(', ')}`);
   return { sent: names.length, names };
 }
 
 // Versão do teste manual: AGUARDA cada envio e devolve o resultado por entregador (quem recebeu
 // e quem falhou, com motivo). É um diagnóstico — pelo botão "Enviar agora (teste)".
-async function sendShiftEndTestDetailed(overrideText = null) {
+async function sendShiftEndTestDetailed(overrideText = null, comZap = false) {
   const cfg = config.shiftEndMessage || {};
   const text = (overrideText && overrideText.trim())
     || (cfg.text && cfg.text.trim())
@@ -2077,10 +2108,16 @@ async function sendShiftEndTestDetailed(overrideText = null) {
       console.error(`[FIM-EXPEDIENTE teste] falhou ${name}: ${e.message}`);
     }
   }
+  const zap = [];
+  if (comZap) for (const name of names) {
+    const z = await zapFimExpediente(name, text, true);
+    zap.push({ name, ok: z.enviado, error: z.motivo });
+    await new Promise(r => setTimeout(r, 1500 + Math.random() * 1500));
+  }
   appendLog({ type: 'shiftend_broadcast', count: names.length, names, forced: true, test: true });
   const sent = results.filter(r => r.ok).map(r => r.name);
   const failed = results.filter(r => !r.ok);
-  return { recipients: names, sent, failed };
+  return { recipients: names, sent, failed, zap: comZap ? zap : null };
 }
 
 // ── Loop de polling ───────────────────────────────────────────────────────────
@@ -2175,7 +2212,7 @@ async function doPoll() {
     // Flags SEPARADAS: se o toggle "Avisar entregadores" for ligado DEPOIS do encerramento, a msg
     // ainda sai na próxima volta (antes elas dividiam a mesma flag e a msg era perdida pro turno).
     // Só declara "expediente encerrado" se a FONTE (CardápioWeb) também estiver sem pedido pendente.
-    const msgPending = (config.shiftEndMessage || {}).enabled && shiftEndMsgSentDate !== currentOpDate;
+    const msgPending = ((config.shiftEndMessage || {}).enabled || (config.shiftEndMessage || {}).whatsapp) && shiftEndMsgSentDate !== currentOpDate;
     // Só encerra um turno que TEVE expediente (alguém conectou nele). Sem isso, na virada das 05:00
     // o turno NOVO (loja fechada, ninguém online) era dado como "encerrado" na hora — e o aviso
     // de verdade (madrugada seguinte) não saía mais, porque a flag do dia já estava marcada.
@@ -2193,7 +2230,7 @@ async function doPoll() {
         dispararWebhooksFimExpediente(currentOpDate);
       }
       // Mensagem de fim de expediente pros entregadores do turno (antes de qualquer desconexão do auto-shift).
-      if ((config.shiftEndMessage || {}).enabled && shiftEndMsgSentDate !== currentOpDate) {
+      if (((config.shiftEndMessage || {}).enabled || (config.shiftEndMessage || {}).whatsapp) && shiftEndMsgSentDate !== currentOpDate) {
         shiftEndMsgSentDate = currentOpDate;
         sendShiftEndMessages();
       }
@@ -2416,7 +2453,7 @@ app.post('/api/admin/shift-end/test', async (req, res) => {
   if (!isAdmin(req)) return res.status(401).json({ ok: false, error: 'só ADM MASTER' });
   try {
     const override = (typeof req.body.text === 'string') ? req.body.text.slice(0, 300) : null;
-    const r = await sendShiftEndTestDetailed(override);
+    const r = await sendShiftEndTestDetailed(override, !!req.body.whatsapp);
     console.log(`[FIM-EXPEDIENTE] teste manual → ${r.sent.length} ok, ${r.failed.length} falha(s)`);
     res.json({ ok: true, ...r });
   } catch (e) {
@@ -2861,6 +2898,7 @@ app.post('/api/admin/access', (req, res) => {
     config.shiftEndMessage = {
       enabled:     !!s.enabled,
       notifyOwner: s.notifyOwner !== false, // padrão ON — só desliga se mandar explicitamente false
+      whatsapp:    !!s.whatsapp,             // também manda no zap (sessão default, via Entregas). Padrão OFF.
       text:        (typeof s.text === 'string' && s.text.trim()) ? s.text.trim().slice(0, 300) : (config.shiftEndMessage?.text || 'Expediente encerrado. Obrigado pelo trabalho de hoje! 🌙'),
     };
   }
