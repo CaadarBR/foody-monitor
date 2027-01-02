@@ -246,6 +246,12 @@ function queueCourierWhatsApp(courierName, rawText, type, vars = {}) {
     setTimeout(() => {
       _waBatch.delete(k);
       const ped = b.pedidos.join(',');
+      // Cobrança: se nos ~15s de agrupar ele JÁ SAIU da loja, não manda (regra de ouro — caso
+      // Thiberio 01/01 21:40: zap chegou 6s depois de ele ter saído com os 4 pedidos).
+      if (b.type === 'willlate' && courierDepartedStore(b.courierName)) {
+        appendLog({ type: 'wa_mirror', courierName: b.courierName, alertType: b.type, pedido: ped, enviado: false, motivo: 'já saiu da loja antes do envio' });
+        return;
+      }
       let text = fillMsgVars(b.rawText, { ...b.vars, pedido: ped });
       if (b.pedidos.length > 1) text = text.replace(/\bPedido\b/, 'Pedidos').replace(/\bprecisa\b/, 'precisam').replace(/\bestá(?=\s)/, 'estão');
       notifyCourierWhatsApp(b.courierName, text, b.type, ped || undefined);
