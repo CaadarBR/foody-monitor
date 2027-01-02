@@ -1002,6 +1002,10 @@
           <label class="form-label">Mensagem (edite à vontade — use {PEDIDO} pro nº do pedido)</label>
           <textarea id="willLateText" rows="2" style="width:100%;">⚠️ {PEDIDO} está perto do prazo de entrega — 10min para o pedido atrasar</textarea>
         </div>
+        <div class="form-group" style="margin-top:8px;margin-bottom:0;">
+          <label class="form-label">📲 Mensagem do WhatsApp (use {NOME} pro primeiro nome e {PEDIDO} pros números, ex.: #30, #31)</label>
+          <textarea id="willLateZapText" rows="2" maxlength="300" style="width:100%;">Pedido {PEDIDO} está perto do prazo de entrega e precisa sair agora</textarea>
+        </div>
         <div class="help-box" style="margin-top:8px;">
           Manda a mensagem REAL pro entregador no chat do Foody, <b>1x por pedido</b>. Padrão: <b>ligado</b>.
         </div>
@@ -2147,6 +2151,7 @@ async function loadAdminExtras() {
     if (wl.text) document.getElementById('willLateText').value = wl.text;
     document.getElementById('willLateWhatsapp').checked = !!wl.whatsapp;
     document.getElementById('willLateFoodyChat').checked = wl.foodyChat === true;
+    if (wl.whatsappText) document.getElementById('willLateZapText').value = wl.whatsappText;
     document.getElementById('whatsappNotifyEnabled').checked = !!(access.whatsappNotify || {}).enabled;
     const waDias = (access.whatsappNotify || {}).days || [];
     document.querySelectorAll('#waDays input[data-dow]').forEach(cb => { cb.checked = waDias.includes(Number(cb.dataset.dow)); });
@@ -2250,6 +2255,7 @@ async function saveSettings() {
     enabled:        document.getElementById('willLateEnabled').checked,
     whatsapp:       document.getElementById('willLateWhatsapp').checked,
     foodyChat:      document.getElementById('willLateFoodyChat').checked,
+    whatsappText:   document.getElementById('willLateZapText').value.trim(),
     notAcceptedMin: Math.max(1, parseInt(document.getElementById('willLateNotAccepted').value) || 5),
     slaLeftMin:     Math.max(1, parseInt(document.getElementById('willLateSlaLeft').value) || 10),
     text:           document.getElementById('willLateText').value.trim(),

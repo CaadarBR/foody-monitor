@@ -211,6 +211,7 @@ function fillMsgVars(text, vars = {}) {
   return String(text)
     .replace(/\{PEDIDO\}/gi, ped)
     .replace(/\{ZONA\}/gi, vars.zona || '')
+    .replace(/\{NOME\}/gi, vars.nome || '')
     .replace(/\{MIN\}/gi, vars.min != null ? String(vars.min) : '')
     .replace(/\s{2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').trim();
 }
@@ -253,7 +254,7 @@ function queueCourierWhatsApp(courierName, rawText, type, vars = {}) {
         return;
       }
       let text = fillMsgVars(b.rawText, { ...b.vars, pedido: ped });
-      if (b.pedidos.length > 1) text = text.replace(/\bPedido\b/, 'Pedidos').replace(/\bprecisa\b/, 'precisam').replace(/\bestá(?=\s)/, 'estão');
+      if (b.pedidos.length > 1) text = text.replace(/\b([Oo]) pedido\b/, '$1s pedidos').replace(/\b([Pp])edido\b(?!s)/, '$1edidos').replace(/\bprecisa\b/, 'precisam').replace(/\bestá(?=\s)/, 'estão').replace(/\b(com|levar|entregar) ele\b/, '$1 eles');
       notifyCourierWhatsApp(b.courierName, text, b.type, ped || undefined);
     }, WA_BATCH_MS);
   }
@@ -1335,7 +1336,7 @@ function trackOrderStages(ordersByCourierList) {
             .then(() => appendLog({ type: 'auto_willlate', courierName: courier, num: prev.num }))
             .catch(e => console.error('[WILLLATE]', e.message));
           // Zap: texto próprio, neutro e sem emoji; junta os pedidos da mesma saída (15s).
-          if (wl.whatsapp) queueCourierWhatsApp(courier, wl.whatsappText || WILLLATE_ZAP_TEXT, 'willlate', { pedido: prev.num });
+          if (wl.whatsapp) queueCourierWhatsApp(courier, (wl.whatsappText && wl.whatsappText.trim()) || WILLLATE_ZAP_TEXT, 'willlate', { pedido: prev.num, nome: String(courier).trim().split(/\s+/)[0] });
           console.log(`[WILLLATE] ${courier} #${prev.num} (${o.status}) — ${quando}`);
         }
       }
@@ -2932,6 +2933,7 @@ app.post('/api/admin/access', (req, res) => {
     config.willLate = {
       enabled:        w.enabled !== false, // padrão ON — só desliga se mandar explicitamente false
       foodyChat:      !!w.foodyChat,       // manda no chat do Foody (padrão OFF desde 28/12)
+      whatsappText:   (typeof w.whatsappText === 'string' && w.whatsappText.trim()) ? w.whatsappText.trim().slice(0, 300) : (cur.whatsappText || ''), // texto do zap (vazio = padrão)
       whatsapp:       !!w.whatsapp,        // espelha no zap (padrão OFF)
       notAcceptedMin: num(w.notAcceptedMin, cur.notAcceptedMin || 5),
       slaLeftMin:     num(w.slaLeftMin, cur.slaLeftMin || 10),
